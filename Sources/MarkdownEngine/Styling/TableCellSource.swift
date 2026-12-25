@@ -6,7 +6,8 @@ struct TableSourceRow {
     private let line: NSString
     private let origin: Int
     private let spans: [NSRange]
-    private let hasClosingPipe: Bool
+    var hasOpeningPipe: Bool { spans.first?.location == 1 }
+    let hasClosingPipe: Bool
     var columnCount: Int { spans.count }
     var rawCells: [NSRange] { spans.map { NSRange(location: origin + $0.location, length: $0.length) } }
 
@@ -86,7 +87,9 @@ struct TableSourceRow {
             let relative = content.isEmpty ? NSRange(location: span.length, length: 0) : (raw as NSString).range(of: content)
             let range = NSRange(location: origin + span.location + relative.location, length: relative.length)
             return TableCellSource(range: range, text: content, prefix: "", suffix: "",
-                                   requiresSpaceWhenEmpty: spans.count == 1 && span.length == relative.length)
+                                   requiresSpaceWhenEmpty: spans.count == 1 && span.length == relative.length,
+                                   openStart: column == 0 && span.location == 0,
+                                   openEnd: column == spans.count - 1 && !hasClosingPipe)
         }
         let missing = column - spans.count
         let prefix = (hasClosingPipe ? " " : " | ") + String(repeating: " | ", count: missing)
@@ -127,6 +130,8 @@ struct TableCellSource {
     let prefix: String
     let suffix: String
     var requiresSpaceWhenEmpty = false
+    var openStart = false
+    var openEnd = false
 
     static func cell(in source: String, row: Int, column: Int) -> TableCellSource? {
         guard row >= 0, column >= 0 else { return nil }
@@ -135,6 +140,14 @@ struct TableCellSource {
 
     func replacement(for text: String) -> String {
         let encoded = Self.encode(text)
+        // Bare rows need a border when an empty edge cell would otherwise
+        // disappear, or when the new first cell could start a different block.
+        if openStart || openEnd {
+            let value = encoded.trimmingCharacters(in: .whitespaces)
+            let left = openStart && (value.isEmpty || BlockParser.startsOtherBlock(value + " |"))
+            let right = openEnd && value.isEmpty
+            return (left ? "| " : "") + encoded + (right ? " |" : "")
+        }
         return prefix + (encoded.isEmpty && requiresSpaceWhenEmpty ? " " : encoded) + suffix
     }
 

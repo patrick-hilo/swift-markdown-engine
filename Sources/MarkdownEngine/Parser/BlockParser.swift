@@ -347,8 +347,7 @@ enum BlockParser {
                 blocks.append(Block(kind: .list, range: union(lines[i...end])))
                 i = end + 1
 
-            } else if isTableRow(line), i + 1 < lines.count, isTableSeparator(lineText(i + 1)) {
-                // GFM table: a `|…|` header, a `|-…-|` separator, then data rows.
+            } else if i + 1 < lines.count, tableHeader(line, separator: lineText(i + 1)) {
                 var end = i + 1
                 while end + 1 < lines.count, isTableRow(lineText(end + 1)) { end += 1 }
                 blocks.append(Block(kind: .table, range: union(lines[i...end])))
@@ -384,7 +383,7 @@ enum BlockParser {
                     // block-LaTeX run, or an extension fence interrupts it —
                     // an unclosed opener stays part of the paragraph.
                     if let opening = CodeFence(next), fenceCloseIndex(from: end + 1, opening: opening) != nil { break }
-                    if isTableRow(next), end + 2 < lines.count, isTableSeparator(lineText(end + 2)) { break }
+                    if end + 2 < lines.count, tableHeader(next, separator: lineText(end + 2)) { break }
                     if isBlockLatexOpen(next), blockLatexCloseIndex(from: end + 1) != nil { break }
                     if registry.blockEntry(opening: next) != nil { break }
                     end += 1
@@ -454,22 +453,45 @@ enum BlockParser {
         return after == " " || after == "\t"
     }
 
-    /// A GFM table row: `^[ \t]*\|.+\|[ \t]*$` — outer pipes, content between.
-    private static func isTableRow(_ line: String) -> Bool {
-        guard firstContent(line) == "|" else { return false }
-        let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.hasPrefix("|") && t.hasSuffix("|") && t.count >= 3
+    /// Only try the alignment rule for a header containing a pipe. Most
+    /// paragraphs never need to materialize the following line here.
+    private static func tableHeader(_ line: String, separator: @autoclosure () -> String) -> Bool {
+        guard line.utf8.contains(0x7C) else { return false }
+        let rule = separator().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard rule.utf8.contains(0x7C) else { return false }
+        var body = rule[...]
+        if body.first == "|" { body.removeFirst() }
+        if body.last == "|" { body.removeLast() }
+        let cells = body.split(separator: "|", omittingEmptySubsequences: false)
+        for cell in cells {
+            var bytes = cell.utf8[...]
+            while bytes.first == 32 || bytes.first == 9 { bytes.removeFirst() }
+            while bytes.last == 32 || bytes.last == 9 { bytes.removeLast() }
+            if bytes.first == 58 { bytes.removeFirst() }
+            if bytes.last == 58 { bytes.removeLast() }
+            guard !bytes.isEmpty, bytes.allSatisfy({ $0 == 45 }) else { return false }
+        }
+        let title = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard cells.count > 1 || (hasOuterPipes(title) && hasOuterPipes(rule)) else { return false }
+        return TableSourceRow(title).columnCount == cells.count
     }
 
-    /// A GFM table separator: `^[ \t]*\|[- \t:|]+\|[ \t]*$` — only `- : |` + ws inside.
-    private static func isTableSeparator(_ line: String) -> Bool {
-        guard firstContent(line) == "|" else { return false }
-        let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard t.hasPrefix("|"), t.hasSuffix("|"), t.count >= 3 else { return false }
-        let middle = t.dropFirst().dropLast()
-        return !middle.isEmpty && middle.allSatisfy {
-            $0 == "-" || $0 == ":" || $0 == "|" || $0 == " " || $0 == "\t"
-        }
+    private static func hasOuterPipes(_ line: String) -> Bool {
+        line.hasPrefix("|") && line.hasSuffix("|") && line.utf8.count >= 3
+    }
+
+    /// Keep adjacent prose, code and list items out of the table. An escaped
+    /// delimiter or a pipe inside inline code cannot make prose into a row.
+    private static func isTableRow(_ line: String) -> Bool {
+        guard line.utf8.contains(0x7C) else { return false }
+        let value = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        if hasOuterPipes(value) { return true }
+        return !startsOtherBlock(value) && TableSourceRow(value).columnCount >= 2
+    }
+
+    static func startsOtherBlock(_ line: String) -> Bool {
+        isHeading(line) || isBlockquote(line) || isListItem(line) ||
+            CodeFence(line) != nil || isBlockLatexOpen(line)
     }
 
     /// A block-LaTeX opener: a line whose content starts with `$$`.
