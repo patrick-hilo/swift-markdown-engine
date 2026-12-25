@@ -58,6 +58,46 @@ struct TableCellEditorTests {
         func close() { view.endTableCellEditing(); window.orderOut(nil) }
     }
 
+    @Test func tabVisitsCellsWithoutChangingOtherValuesAndEscapeStaysLocal() throws {
+        let h = try Harness("Intro.\n\n| A | B |\n|---|---|\n| `a|b` | 3 |\n| x | 4 |\n\nTail.")
+        defer { h.close() }
+        func tab(_ current: TableCellEditor, backward: Bool = false) throws -> TableCellEditor {
+            let command = backward ? #selector(NSResponder.insertBacktab(_:)) : #selector(NSResponder.insertTab(_:))
+            #expect(current.textView(current, doCommandBy: command))
+            let next = try #require(h.view.tableCellEditor)
+            #expect(h.window.firstResponder === next)
+            return next
+        }
+        let first = try h.begin()
+        #expect(first.string == "`a|b`")
+        let value = try tab(first)
+        #expect(value.string == "3")
+        value.insertText("12", replacementRange: value.selectedRange())
+        let lower = try tab(value)
+        #expect(lower.string == "x")
+        let back = try tab(lower, backward: true)
+        #expect(back.string == "12")
+        back.insertText("9", replacementRange: back.selectedRange())
+        #expect(back.textView(back, doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+        #expect(h.view.string.contains("| `a|b` | 12 |\n| x | 4 |"))
+    }
+
+    @Test func typingOverASingleCellSelectionKeepsTabNavigation() throws {
+        let h = try Harness()
+        defer { h.close() }
+        h.view.setSelectedRange((h.view.string as NSString).range(of: "old"))
+        #expect(h.view.beginTableCellEditingForSelection())
+        let field = try #require(h.view.tableCellEditor)
+        #expect(field.selectedRange() == NSRange(location: 0, length: 3))
+        field.insertText("7", replacementRange: field.selectedRange())
+        #expect(field.textView(field, doCommandBy: #selector(NSResponder.insertTab(_:))))
+        #expect(h.view.tableCellEditor?.string == "other")
+        #expect(h.view.string.contains("| 7 | other |"))
+        h.view.endTableCellEditing()
+        h.view.setSelectedRange((h.view.string as NSString).range(of: "7 | other"))
+        #expect(!h.view.beginTableCellEditingForSelection())
+    }
+
     @Test func typingPublishesOnlyTheCellAndKeepsTableRendered() throws {
         let h = try Harness()
         defer { h.close() }
@@ -286,6 +326,60 @@ struct TableCellEditorTests {
         h.window.makeFirstResponder(h.view)
         #expect(h.view.tableCellEditor == nil)
         #expect(h.view.string.contains("| saved | other |"))
+    }
+
+    @Test func tabAtOuterEdgesDoesNotInsertSourceAndWideNavigationRevealsTarget() throws {
+        let header = (0..<24).map { "column\($0)" }.joined(separator: " | ")
+        let body = (0..<24).map { "value\($0)" }.joined(separator: " | ")
+        let initial = "Intro.\n\n| \(header) |\n|\(String(repeating: "---|", count: 24))\n| \(body) |\n\nTail."
+        let h = try Harness(initial)
+        defer { h.close() }
+        let top = try h.begin(row: 0, column: 0)
+        #expect(top.textView(top, doCommandBy: #selector(NSResponder.insertBacktab(_:))))
+        #expect(h.view.tableCellEditor == nil)
+        #expect(h.view.selectedRange().location == h.tableStart)
+        _ = try h.begin()
+        for column in 0..<24 {
+            let field = try #require(h.view.tableCellEditor)
+            #expect(field.string == "value\(column)")
+            #expect(field.cell.rect.intersects(field.cell.viewport))
+            try key("\t", code: 48, in: h)
+        }
+        #expect(h.view.tableCellEditor == nil)
+        #expect(h.view.string == initial)
+    }
+
+    @Test func tabFromCaretInRenderedCellVisitsNeighbour() throws {
+        let h = try Harness()
+        defer { h.close() }
+        h.window.makeFirstResponder(h.view)
+        let location = (h.view.string as NSString).range(of: "old").location
+        h.view.setSelectedRange(NSRange(location: location, length: 0))
+        let original = h.view.string
+        try key("\t", code: 48, in: h)
+        #expect(h.view.tableCellEditor?.string == "other")
+        #expect(h.view.string == original)
+    }
+
+    @Test func undoAfterTabPreservesThePreviousCell() throws {
+        let h = try Harness()
+        defer { h.close() }
+        let manager = try #require(h.view.undoManager)
+        manager.groupsByEvent = false
+        let first = try h.begin()
+        manager.beginUndoGrouping()
+        first.insertText("one", replacementRange: first.selectedRange())
+        manager.endUndoGrouping()
+        try key("\t", code: 48, in: h)
+        let second = try #require(h.view.tableCellEditor)
+        #expect(second.string == "other")
+        manager.beginUndoGrouping()
+        second.insertText("two", replacementRange: second.selectedRange())
+        manager.endUndoGrouping()
+        second.undo(nil)
+        #expect(h.view.string.contains("| one | other |"))
+        manager.redo()
+        #expect(h.view.string.contains("| one | two |"))
     }
 
     @Test func editingOutsideReadingColumnAfterHorizontalScrollPreservesOffset() throws {

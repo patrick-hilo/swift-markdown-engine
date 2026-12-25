@@ -1,5 +1,123 @@
 import Foundation
 
+/// One scanner for rendering, search and editing. Positions are UTF-16 offsets
+/// into the original table, including indentation and CRLF line endings.
+struct TableSourceRow {
+    private let line: NSString
+    private let origin: Int
+    private let spans: [NSRange]
+    private let hasClosingPipe: Bool
+
+    init(_ raw: String, offset: Int = 0) {
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        let text = trimmed as NSString
+        self.line = text
+        self.origin = offset + (trimmed.isEmpty || raw.utf8.count == trimmed.utf8.count ? 0 : (raw as NSString).range(of: trimmed).location)
+        var start = text.length > 0 && text.character(at: 0) == 124 ? 1 : 0
+        var position = start
+        var ranges: [NSRange] = []
+        let closers = trimmed.utf8.contains(96) ? Self.codeEnds(in: text) : [:]
+        while position < text.length {
+            switch text.character(at: position) {
+            case 92: position += 2
+            case 96:
+                if let end = closers[position] {
+                    position = end
+                } else {
+                    repeat { position += 1 } while position < text.length && text.character(at: position) == 96
+                }
+            case 124:
+                ranges.append(NSRange(location: start, length: position - start))
+                position += 1
+                start = position
+            default: position += 1
+            }
+        }
+        hasClosingPipe = start == text.length && !ranges.isEmpty
+        if !hasClosingPipe { ranges.append(NSRange(location: start, length: text.length - start)) }
+        spans = ranges
+    }
+
+    /// Index the next equal-length backtick run in one pass. An unmatched
+    /// opener must never hide the remaining cells. Escapes outside code are
+    /// consumed by the scanner above, inside code a backslash is literal.
+    private static func codeEnds(in text: NSString) -> [Int: Int] {
+        var openings: [Int: Int] = [:]
+        var ends: [Int: Int] = [:]
+        var position = 0
+        while position < text.length {
+            guard text.character(at: position) == 96 else { position += 1; continue }
+            let start = position
+            repeat { position += 1 } while position < text.length && text.character(at: position) == 96
+            if let previous = openings.updateValue(start, forKey: position - start) {
+                ends[previous] = position
+            }
+        }
+        return ends
+    }
+
+    var displayCells: [String] {
+        spans.map { range in
+            let cell = line.substring(with: range).trimmingCharacters(in: .whitespaces)
+            guard cell.utf8.contains(92) else { return cell }
+            var value = ""
+            var escaped = false
+            for character in cell {
+                if escaped {
+                    if character != "|" { value.append("\\") }
+                    value.append(character)
+                    escaped = false
+                } else if character == "\\" { escaped = true }
+                else { value.append(character) }
+            }
+            if escaped { value.append("\\") }
+            return value
+        }
+    }
+
+    func cell(_ column: Int) -> TableCellSource? {
+        guard column >= 0 else { return nil }
+        if column < spans.count {
+            let span = spans[column]
+            let raw = line.substring(with: span)
+            let content = raw.trimmingCharacters(in: .whitespaces)
+            let relative = content.isEmpty ? NSRange(location: span.length, length: 0) : (raw as NSString).range(of: content)
+            let range = NSRange(location: origin + span.location + relative.location, length: relative.length)
+            return TableCellSource(range: range, text: content, prefix: "", suffix: "",
+                                   requiresSpaceWhenEmpty: spans.count == 1 && span.length == relative.length)
+        }
+        let missing = column - spans.count
+        let prefix = (hasClosingPipe ? " " : " | ") + String(repeating: " | ", count: missing)
+        return TableCellSource(range: NSRange(location: origin + line.length, length: 0), text: "", prefix: prefix,
+                               suffix: hasClosingPipe ? " |" : "")
+    }
+
+    /// Skip the alignment row. Stop early for a single edit, or enumerate
+    /// once for a whole-table selection instead of rescanning per cell.
+    static func rows(in source: String, only requested: Int? = nil) -> [TableSourceRow] {
+        let text = source as NSString
+        var lines: [TableSourceRow] = []
+        var line = 0
+        var offset = 0
+        while offset < text.length {
+            var end = 0
+            var contentsEnd = 0
+            text.getLineStart(nil, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: offset, length: 0))
+            let raw = text.substring(with: NSRange(location: offset, length: contentsEnd - offset))
+            if !raw.trimmingCharacters(in: .whitespaces).isEmpty {
+                let row = line == 0 ? 0 : line - 1
+                if line != 1 && (requested == nil || requested == row) {
+                    lines.append(TableSourceRow(raw, offset: offset))
+                    if requested != nil { break }
+                }
+                line += 1
+            }
+            offset = end
+        }
+        return lines
+    }
+}
+
 /// A single cell's source span. Surrounding whitespace and every other cell stay untouched.
 struct TableCellSource {
     let range: NSRange
@@ -10,56 +128,7 @@ struct TableCellSource {
 
     static func cell(in source: String, row: Int, column: Int) -> TableCellSource? {
         guard row >= 0, column >= 0 else { return nil }
-        let ns = source as NSString
-        var lines: [NSRange] = []
-        var offset = 0
-        while offset < ns.length {
-            var end = 0
-            var contentsEnd = 0
-            ns.getLineStart(nil, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: offset, length: 0))
-            let range = NSRange(location: offset, length: contentsEnd - offset)
-            if !ns.substring(with: range).trimmingCharacters(in: .whitespaces).isEmpty { lines.append(range) }
-            offset = end
-        }
-        let lineIndex = row == 0 ? 0 : row + 1
-        guard lines.indices.contains(lineIndex) else { return nil }
-        let line = lines[lineIndex]
-        let raw = ns.substring(with: line) as NSString
-        let trimmed = (raw as String).trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return nil }
-        let trimRange = raw.range(of: trimmed)
-        var start = line.location + trimRange.location
-        let end = start + trimRange.length
-        if ns.character(at: start) == 124 { start += 1 }
-        var spans: [NSRange] = []
-        var escaped = false
-        var cellStart = start
-        var trailingDelimiter = false
-        for i in start..<end {
-            let ch = ns.character(at: i)
-            if escaped { escaped = false; continue }
-            if ch == 92 { escaped = true; continue }
-            if ch == 124 {
-                spans.append(NSRange(location: cellStart, length: i - cellStart))
-                cellStart = i + 1
-                trailingDelimiter = i == end - 1
-            }
-        }
-        if !trailingDelimiter { spans.append(NSRange(location: cellStart, length: end - cellStart)) }
-        if column < spans.count {
-            let span = spans[column]
-            let rawCell = ns.substring(with: span) as NSString
-            let content = (rawCell as String).trimmingCharacters(in: .whitespaces)
-            let relative = content.isEmpty ? NSRange(location: rawCell.length, length: 0) : rawCell.range(of: content)
-            return TableCellSource(range: NSRange(location: span.location + relative.location, length: relative.length),
-                                   text: content, prefix: "", suffix: "",
-                                   requiresSpaceWhenEmpty: spans.count == 1 && span.length == relative.length)
-        }
-        // GFM displays omitted trailing cells as empty. Materialize only the requested row's gap.
-        let missing = column - spans.count
-        let prefix = (trailingDelimiter ? " " : " | ") + String(repeating: " | ", count: missing)
-        return TableCellSource(range: NSRange(location: end, length: 0), text: "", prefix: prefix,
-                               suffix: trailingDelimiter ? " |" : "")
+        return TableSourceRow.rows(in: source, only: row).first?.cell(column)
     }
 
     func replacement(for text: String) -> String {

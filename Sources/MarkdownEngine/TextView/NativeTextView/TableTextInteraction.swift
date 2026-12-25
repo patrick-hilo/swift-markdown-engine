@@ -41,10 +41,11 @@ struct TableTextContent {
     init(table: RenderedTable, source: String) {
         var text = ""
         var cells: [Cell] = []
-        for row in 0..<table.layout.rowCount {
+        let rows = TableSourceRow.rows(in: source)
+        for row in 0..<min(rows.count, table.layout.rowCount) {
             for column in 0..<table.layout.columnCount {
                 if column > 0 { text += "\t" } else if row > 0 { text += "\n" }
-                guard let span = TableCellSource.cell(in: source, row: row, column: column),
+                guard let span = rows[row].cell(column),
                       let formatted = table.layout.cellText(row: row, column: column) else { continue }
                 let projection = TableCellProjection(source: span, formatted: formatted)
                 cells.append(Cell(row: row, column: column, start: (text as NSString).length, projection: projection))

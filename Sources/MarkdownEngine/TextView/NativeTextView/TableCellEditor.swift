@@ -37,7 +37,7 @@ final class TableCellEditor: NSTextView, NSTextViewDelegate {
         string = source.text
         delegate = self
         setAccessibilityLabel("Table cell, row \(cell.row + 1), column \(cell.column + 1)")
-        toolTip = "Edit cell Markdown. Changes update the document immediately. Return finishes; Escape restores the original cell."
+        toolTip = "Edit cell Markdown. Changes update the document immediately. Tab and Shift-Tab move between cells. Return finishes. Escape restores this cell."
         changeObserver = NotificationCenter.default.addObserver(forName: NSText.didChangeNotification, object: owner, queue: .main) { [weak self] _ in
             guard let self, !self.publishing else { return }
             self.owner?.endTableCellEditing()
@@ -69,7 +69,11 @@ final class TableCellEditor: NSTextView, NSTextViewDelegate {
     }
 
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        if commandSelector == #selector(insertNewline(_:)) || commandSelector == #selector(insertTab(_:)) || commandSelector == #selector(insertBacktab(_:)) {
+        if commandSelector == #selector(insertTab(_:)) || commandSelector == #selector(insertBacktab(_:)) {
+            owner?.moveFromTableCell(self, backwards: commandSelector == #selector(insertBacktab(_:)))
+            return true
+        }
+        if commandSelector == #selector(insertNewline(_:)) {
             owner?.endTableCellEditing()
             return true
         }
@@ -108,6 +112,11 @@ final class TableCellEditor: NSTextView, NSTextViewDelegate {
 extension NativeTextView {
     override func keyDown(with event: NSEvent) {
         if tablePointer != nil { cancelTableTextPointer() }
+        if event.keyCode == 48, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+           beginTableCellEditingForSelection(), let field = tableCellEditor {
+            moveFromTableCell(field, backwards: event.modifierFlags.contains(.shift))
+            return
+        }
         let deletesBackward = event.keyCode == 51 || event.characters == "\u{7f}" || event.characters == "\u{8}"
         let deletesForward = event.keyCode == 117 || event.characters == "\u{f728}"
         if (deletesBackward || deletesForward),
@@ -129,7 +138,7 @@ extension NativeTextView {
     /// Keyboard input at the document caret enters that cell instead of editing hidden delimiters.
     func beginTableCellEditingForSelection(includingEnd: Bool = false) -> Bool {
         let selection = selectedRange()
-        guard configuration.editsTableCells, !configuration.rawSourceMode, selection.length == 0,
+        guard configuration.editsTableCells, !configuration.rawSourceMode,
               selection.location != NSNotFound,
               let coordinator = delegate as? NativeTextViewCoordinator,
               let parsed = coordinator.cachedParsedDocument else { return false }
@@ -147,19 +156,55 @@ extension NativeTextView {
         let line = ns.substring(to: lineStart).components(separatedBy: .newlines)
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
         let row = max(0, line - 1)
+        guard let sourceRow = TableSourceRow.rows(in: text, only: row).first else { return false }
         for column in 0..<table.layout.columnCount {
-            guard let source = TableCellSource.cell(in: text, row: row, column: column) else { continue }
+            guard let source = sourceRow.cell(column) else { continue }
+            if selection.length > 0 && (local < source.range.location || local + selection.length > NSMaxRange(source.range)) {
+                continue
+            }
             let distance = max(source.range.location - local, local - NSMaxRange(source.range), 0)
             if distance < (closest?.distance ?? .max) { closest = (row, column, source, distance) }
         }
         guard let target = closest else { return false }
-        if table.cell(row: target.row, column: target.column) == nil, let id = table.sourceID {
-            tableHorizontalScrollOffsets[id] = min(max(0, table.layout.size.width - table.viewport.width), table.layout.columnLeft[target.column])
-        }
-        guard let cell = renderedTable(at: table.range.location)?.cell(row: target.row, column: target.column),
-              beginTableCellEditing(at: CGPoint(x: cell.rect.midX, y: cell.rect.midY)), let field = tableCellEditor else { return false }
-        field.setSelectedRange(NSRange(location: min(max(0, local - target.source.range.location), (field.string as NSString).length), length: 0))
+        guard focusTableCell(in: table, row: target.row, column: target.column), let field = tableCellEditor else { return false }
+        let start = min(max(0, local - target.source.range.location), (field.string as NSString).length)
+        field.setSelectedRange(NSRange(location: start, length: selection.length))
         return true
+    }
+
+    /// Keep the native cell field and document undo history when tabbing. At
+    /// either end leave the table without inserting text or an extra row.
+    func moveFromTableCell(_ field: TableCellEditor, backwards: Bool) {
+        guard tableCellEditor === field else { return }
+        if field.hasMarkedText() { field.unmarkText() }
+        guard tableCellEditor === field, let table = renderedTable(at: field.cell.tableRange.location) else {
+            endTableCellEditing()
+            return
+        }
+        let columns = table.layout.columnCount
+        let next = field.cell.row * columns + field.cell.column + (backwards ? -1 : 1)
+        if next >= 0, next < columns * table.layout.rowCount,
+           focusTableCell(in: table, row: next / columns, column: next % columns) {
+            if let editor = tableCellEditor?.enclosingScrollView { scrollToVisible(editor.frame) }
+            return
+        }
+        endTableCellEditing()
+        let boundary = backwards ? table.range.location : NSMaxRange(table.range)
+        setSelectedRange(NSRange(location: boundary, length: 0))
+    }
+
+    private func focusTableCell(in table: RenderedTable, row: Int, column: Int) -> Bool {
+        guard (0..<table.layout.columnCount).contains(column) else { return false }
+        if let id = table.sourceID {
+            let left = table.layout.columnLeft[column]
+            let right = table.layout.columnLeft[column + 1]
+            if left < table.offset || right > table.offset + table.viewport.width {
+                tableHorizontalScrollOffsets[id] = min(max(0, table.layout.size.width - table.viewport.width), left)
+                invalidateFragmentSurface(in: table.viewport)
+            }
+        }
+        guard let cell = renderedTable(at: table.range.location)?.cell(row: row, column: column) else { return false }
+        return beginTableCellEditing(at: CGPoint(x: cell.rect.midX, y: cell.rect.midY))
     }
 
     func renderedTable(at offset: Int) -> RenderedTable? {
