@@ -16,16 +16,38 @@ import Foundation
 
 public enum MarkdownHTMLRenderer {
 
+    /// A semantic request from the same parsed nodes used for text output.
+    /// Hosts can opt in to pre-rendering figures without injecting raw HTML.
+    public enum Figure: Hashable, Sendable {
+        case math(String, block: Bool)
+        case code(String, String)
+    }
+
+    public struct FigureImage: Sendable {
+        public let png: Data
+        public let width: Int
+        public let descent: Int
+
+        public init(png: Data, width: Int, descent: Int = 0) {
+            self.png = png
+            self.width = width
+            self.descent = descent
+        }
+    }
+
     /// An export can embed local raster resources or omit a destination.
     /// When a destination is omitted its label still appears as text.
     public struct Destinations {
         let link: (String) -> String?
         let image: (String) -> String?
+        let figure: ((Figure) -> FigureImage?)?
 
         public init(link: @escaping (String) -> String? = { $0 },
-                    image: @escaping (String) -> String? = { $0 }) {
+                    image: @escaping (String) -> String? = { $0 },
+                    figure: ((Figure) -> FigureImage?)? = nil) {
             self.link = link
             self.image = image
+            self.figure = figure
         }
     }
 
@@ -153,9 +175,16 @@ public enum MarkdownHTMLRenderer {
             return "<pre class=\"frontmatter\">\(escape(content))</pre>"
 
         case .codeBlock(let range):
-            return renderCodeBlock(range: range, ns: ns)
+            return renderCodeBlock(range: range, ns: ns, env: env)
 
         case .blockLatex(let range):
+            if let provider = env.destinations.figure {
+                let raw = ns.substring(with: range) as NSString
+                if let content = BlockLevelTokenizer.tokens(for: .blockLatex, in: raw).first?.contentRange {
+                    let tex = raw.substring(with: content).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let image = figureHTML(.math(tex, block: true), using: provider) { return image }
+                }
+            }
             return "<pre>\(escape(ns.substring(with: range).trimmingCharacters(in: .newlines)))</pre>"
 
         case .table(let range):
@@ -278,7 +307,7 @@ public enum MarkdownHTMLRenderer {
     }
 
     /// Fenced code: drop the opening ```lang / closing ``` fence lines, escape body.
-    private static func renderCodeBlock(range: NSRange, ns: NSString) -> String {
+    private static func renderCodeBlock(range: NSRange, ns: NSString, env: Env) -> String {
         let raw = ns.substring(with: range)
         var lines = raw.components(separatedBy: "\n")
         if lines.last == "" { lines.removeLast() }   // drop trailing-newline artifact
@@ -287,7 +316,10 @@ public enum MarkdownHTMLRenderer {
         var body = Array(lines.dropFirst())
         if !body.isEmpty { body.removeLast() } // The block parser paired the closing line.
 
-        let escaped = escape(body.joined(separator: "\n"))
+        let source = body.joined(separator: "\n")
+        if let language, !language.isEmpty, let provider = env.destinations.figure,
+           let image = figureHTML(.code(language, source), using: provider) { return image }
+        let escaped = escape(source)
         if let language, !language.isEmpty {
             return "<pre><code class=\"language-\(escape(language))\">\(escaped)</code></pre>"
         }
@@ -385,12 +417,37 @@ public enum MarkdownHTMLRenderer {
                 : renderInlines(node.children, ns: ns, env: env, linkable: linkable)
             return ext.html(childrenHTML: inner)
 
-        case .inlineLatex(let range, _, _):
+        case .inlineLatex(let range, let content, _):
+            if let provider = env.destinations.figure,
+               let image = figureHTML(.math(ns.substring(with: content), block: false), using: provider) {
+                return image
+            }
             return escape(ns.substring(with: range))
 
         case .escape(_, let character, _):
             return escape(ns.substring(with: character))
         }
+    }
+
+    private static func figureHTML(_ figure: Figure, using provider: (Figure) -> FigureImage?) -> String? {
+        guard let image = provider(figure),
+              image.png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]),
+              (1...8192).contains(image.width), (0...4096).contains(image.descent) else { return nil }
+        let kind: String
+        let alt: String
+        let style: String
+        switch figure {
+        case .math(let tex, let block):
+            kind = block ? "math-block" : "math-inline"
+            alt = tex
+            style = block ? "" : " style=\"vertical-align: -\(image.descent)px\""
+        case .code(let language, _):
+            kind = "code-figure"
+            alt = language
+            style = ""
+        }
+        let url = "data:image/png;base64," + image.png.base64EncodedString()
+        return "<img class=\"\(kind)\" width=\"\(image.width)\"\(style) alt=\"\(escape(alt))\" src=\"\(url)\">"
     }
 
     private static func imageHTML(raw: String, alt: String, env: Env) -> String {

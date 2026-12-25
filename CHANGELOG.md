@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Let HTML hosts provide static PNG figures for parsed formulas and fenced diagram blocks, preserving escaped source when rendering fails.
+
 - Keep large scroller jumps moving in the requested direction when measured lines change the estimated document height.
 
 - Keep a requested heading visible while opening a large document, releasing the anchor on edits and manual scrolling.
