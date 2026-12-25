@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Add an optional memory-only SwiftMath vector renderer with separate display and inline styles. Preserve the existing renderer protocol via a default block implementation.
+
 - Search offscreen table cells from their stored layout and map only actual matches back to Markdown.
 
 - Keep later table and diagram ranges in sync with edits earlier in the document. Use each live text anchor for search, clicks, highlights and width changes.

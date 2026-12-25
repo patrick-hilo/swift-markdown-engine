@@ -47,6 +47,10 @@ let package = Package(
             dependencies: ["MarkdownEngine"]
         ),
         .testTarget(
+            name: "MarkdownEngineLatexTests",
+            dependencies: ["MarkdownEngine", "MarkdownEngineLatex"]
+        ),
+        .testTarget(
             name: "MarkdownEngineCodeBlocksTests",
             dependencies: ["MarkdownEngine", "MarkdownEngineCodeBlocks"]
         )
