@@ -205,25 +205,43 @@ extension NativeTextView: MarkdownTableTextAccess {
     }
 
     public func tableSearchResults(for query: String) -> (tables: [NSRange], matches: [NSRange]) {
-        guard !configuration.rawSourceMode, let coordinator = delegate as? NativeTextViewCoordinator,
-              let parsed = coordinator.cachedParsedDocument else { return ([], []) }
+        guard !configuration.rawSourceMode, let storage = textStorage,
+              let coordinator = delegate as? NativeTextViewCoordinator,
+              let parsed = coordinator.cachedParsedDocument, !parsed.classified.table.isEmpty else { return ([], []) }
         var tables: [NSRange] = [], matches: [NSRange] = []
+        let text = storage.string as NSString
         for (_, token) in parsed.classified.table {
-            ensureLayout(forCharacterRange: token.range)
-            guard let table = renderedTable(at: token.range.location) else { continue }
-            tables.append(table.range)
-            let content = TableTextContent(table: table, source: (string as NSString).substring(with: table.range))
-            guard !query.isEmpty else { continue }
-            for cell in content.cells {
-                let text = cell.projection.text as NSString
-                var start = 0
-                while start < text.length {
-                    let hit = text.range(of: query, options: [.caseInsensitive], range: NSRange(location: start, length: text.length - start))
-                    guard hit.location != NSNotFound else { break }
-                    if let source = cell.projection.sourceRange(for: hit) {
-                        matches.append(NSRange(location: table.range.location + source.location, length: source.length))
+            // Search needs cell text, not viewport geometry. The same layout
+            // used to draw a table is already on its text storage anchor.
+            guard NSMaxRange(token.range) <= storage.length else { continue }
+            storage.enumerateAttribute(.tableLayout, in: token.range, options: .longestEffectiveRangeNotRequired) { value, anchor, stop in
+                guard let layout = value as? TableLayout,
+                      let range = storage.currentBlockRange(at: anchor.location),
+                      range.location == token.range.location else { return }
+                stop.pointee = true
+                tables.append(range)
+                guard !query.isEmpty else { return }
+                var rows: [TableSourceRow]?
+                for row in 0..<layout.rowCount {
+                    for column in 0..<layout.columnCount {
+                        guard let formatted = layout.cellText(row: row, column: column) else { continue }
+                        let cell = formatted.string as NSString
+                        var hit = cell.range(of: query, options: .caseInsensitive)
+                        guard hit.location != NSNotFound else { continue }
+                        // Unmatched cells need no UTF-16 projection. Skip the
+                        // entire source scan for tables with no match.
+                        if rows == nil { rows = TableSourceRow.rows(in: text.substring(with: range)) }
+                        guard let rows, row < rows.count, let span = rows[row].cell(column) else { continue }
+                        let projection = TableCellProjection(source: span, formatted: formatted)
+                        while hit.location != NSNotFound && hit.length > 0 {
+                            if let source = projection.sourceRange(for: hit) {
+                                matches.append(NSRange(location: range.location + source.location, length: source.length))
+                            }
+                            let next = NSMaxRange(hit)
+                            guard next < cell.length else { break }
+                            hit = cell.range(of: query, options: .caseInsensitive, range: NSRange(location: next, length: cell.length - next))
+                        }
                     }
-                    start = NSMaxRange(hit)
                 }
             }
         }
