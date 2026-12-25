@@ -358,6 +358,27 @@ extension NativeTextViewCoordinator {
             }
         }
 
+        let contents = configuration.rendersTableOfContents
+            ? ContentsSnapshot(text: text as NSString, blocks: parseState.currentBlocks, tokens: tokens) : nil
+        // TextKit carries the anchor across edits before it. Repaint only
+        // if a heading actually changed. Resolve positions at click time.
+        if let contents, let before = cachedParsedDocument?.classified.contents,
+           before.labels != contents.labels, !pendingContentsRefresh {
+            pendingContentsRefresh = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.pendingContentsRefresh = false
+                guard let view = self.textView, !view.hasMarkedText(),
+                      let latest = self.cachedParsedDocument?.classified.contents else { return }
+                let text = view.string as NSString
+                let ranges = latest.markers.compactMap { marker -> NSRange? in
+                    guard NSMaxRange(marker) <= text.length,
+                          text.substring(with: marker).caseInsensitiveCompare("[toc]") == .orderedSame else { return nil }
+                    return text.paragraphRange(for: marker)
+                }
+                if !ranges.isEmpty { self.restyleParagraphs(ranges, in: view) }
+            }
+        }
         parsedDocumentVersion &+= 1
         let parsed = ParsedDocument(
             tokens: tokens,
@@ -374,7 +395,7 @@ extension NativeTextViewCoordinator {
                 imageEmbed: imageEmbedIdx, imageLink: imageLinkIdx,
                 table: tableIdx, code: codeTokens,
                 codeBlock: codeBlockTokensWithIndices.map { ($0.index, $0.token) },
-                footnoteExclusions: parseState.currentFootnoteRanges),
+                footnoteExclusions: parseState.currentFootnoteRanges, contents: contents),
             version: parsedDocumentVersion
         )
         cachedParsedText = text

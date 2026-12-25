@@ -501,6 +501,22 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
 
     // MARK: - LaTeX / Block Image Helpers
 
+    func contentsHit(at location: CGPoint, origin: CGPoint) -> (index: Int, label: ContentsSnapshot.Label)? {
+        guard let storage = textStorage, let range = fragmentNSRange else { return nil }
+        var result: (Int, ContentsSnapshot.Label)?
+        storage.enumerateAttribute(.contentsLayout, in: range) { value, anchor, stop in
+            guard let layout = value as? ContentsLayout,
+                  let rect = blockImageDrawRect(attrRange: anchor, imageBounds: CGRect(origin: .zero, size: layout.size),
+                                                blockOffsetY: nil, point: origin) else { return }
+            let point = CGPoint(x: location.x - rect.minX, y: location.y - rect.minY)
+            if let index = layout.item(at: point) {
+                result = (index, layout.labels[index])
+                stop.pointee = true
+            }
+        }
+        return result
+    }
+
     /// Compute the draw rect for a block image at `attrRange` using `point` as
     /// the draw origin.  Shared by `drawLatexImages` and `blockImageRects` so
     /// bounds and rendering stay in sync.
@@ -615,6 +631,12 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             image.draw(in: drawRect)
         }
 
+        ts.enumerateAttribute(.contentsLayout, in: range) { [weak self] value, anchor, _ in
+            guard let self, let layout = value as? ContentsLayout,
+                  let rect = self.blockImageDrawRect(attrRange: anchor, imageBounds: CGRect(origin: .zero, size: layout.size),
+                                                     blockOffsetY: nil, point: point) else { return }
+            layout.draw(at: rect.origin, in: context)
+        }
         drawTableLayouts(in: ts, range: range, at: point)
     }
 

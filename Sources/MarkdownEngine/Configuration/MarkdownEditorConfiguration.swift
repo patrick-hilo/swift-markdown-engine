@@ -52,6 +52,8 @@ public struct MarkdownEditorConfiguration: Sendable {
     public var tablesUseAvailableWidth: Bool = false
     /// Edit cell Markdown in place while keeping the surrounding table rendered.
     public var editsTableCells: Bool = false
+    /// Display a lone [TOC] paragraph as live links to the document headings.
+    public var rendersTableOfContents: Bool = false
 
     /// Convert a single formatted paragraph and simple RTF emphasis to Markdown.
     /// Off by default for hosts that prefer the plain text flavor.

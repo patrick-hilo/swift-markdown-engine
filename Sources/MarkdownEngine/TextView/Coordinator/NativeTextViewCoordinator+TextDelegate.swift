@@ -605,6 +605,9 @@ extension NativeTextViewCoordinator {
             // to repaint.
             return false
         }
+        let contentsChanged = parsed.classified.contents.map {
+            $0.revealedMarkers(for: previousSelectedRange) != $0.revealedMarkers(for: selRange)
+        } ?? false
         let selectionSpanChanged = previousSelectedRange != selRange
             && ((previousSelectedRange?.length ?? 0) > 0 || selRange.length > 0)
             && (paragraphsTouchRevealSyntax(previousSelectedRange) || paragraphsTouchRevealSyntax(selRange))
@@ -615,12 +618,16 @@ extension NativeTextViewCoordinator {
         } else if isDragSelecting {
             needsRestyleAfterDrag = true
         } else if tokensChanged || taskSyntaxChanged || hrLineChanged || bulletSyntaxChanged
-                    || selectionSpanChanged || needsRestyleAfterDrag {
+                    || contentsChanged || selectionSpanChanged || needsRestyleAfterDrag {
             needsRestyleAfterDrag = false
             // Candidates are built ONLY when a restyle actually runs — this
             // used to happen unconditionally on every selection change,
             // including the mid-keystroke one that skips the restyle above.
             var paragraphCandidates: [NSRange] = [paragraphRange]
+            if contentsChanged, let contents = parsed.classified.contents {
+                paragraphCandidates += (contents.revealedMarkers(for: previousSelectedRange) +
+                                        contents.revealedMarkers(for: selRange)).map { nsText.paragraphRange(for: $0) }
+            }
             if paragraphRange.length == 0 && caretLoc > 0 {
                 paragraphCandidates.append(nsText.paragraphRange(for: NSRange(location: max(0, caretLoc - 1), length: 0)))
             }

@@ -39,7 +39,8 @@ public enum MarkdownHTMLRenderer {
         directives: [any MarkdownDirective] = [],
         directiveSettings: DirectiveRegistrySettings = .default,
         destinations: Destinations = .init(),
-        formattedTables: Bool = false
+        formattedTables: Bool = false,
+        headingNavigation: Bool = false
     ) -> String {
         let ns = markdown as NSString
         let env = Env(registry: ExtensionRegistry(
@@ -57,8 +58,48 @@ public enum MarkdownHTMLRenderer {
                           return out
                       }(), destinations: destinations, formattedTables: formattedTables)
         let blocks = DocumentAST.parse(markdown, registry: env.registry)
+        if headingNavigation { return withNavigation(blocks, ns: ns, env: env) }
         let pieces = blocks.compactMap { block(for: $0, ns: ns, env: env) }
         return pieces.joined(separator: "\n")
+    }
+
+    /// Use the same plain heading labels as the editor. Distinct, stable IDs
+    /// let ordinary fragment links and the contents marker share destinations.
+    private static func withNavigation(_ blocks: [BlockNode], ns: NSString, env: Env) -> String {
+        var ids: [Int: String] = [:]
+        var used: Set<String> = []
+        var next: [String: Int] = [:]
+        var items: [String] = []
+        for node in blocks {
+            guard case .heading(let level, let range, _, let children) = node else { continue }
+            let title = ContentsSnapshot.titleWithoutClosingHashes(ContentsSnapshot.plainText(children, in: ns))
+            guard !title.isEmpty else { continue }
+            let base = title.lowercased().split(whereSeparator: { $0.isWhitespace })
+                .map { $0.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" } }
+                .filter { !$0.isEmpty }.joined(separator: "-")
+            let stem = base.isEmpty ? "section" : base
+            var id = stem
+            var suffix = next[stem, default: 1]
+            while !used.insert(id).inserted {
+                id = "\(stem)-\(suffix)"
+                suffix += 1
+            }
+            next[stem] = suffix
+            ids[range.location] = id
+            items.append("<div style=\"margin-left: \(max(0, level - 1))em\"><a href=\"#\(id)\">\(escape(title))</a></div>")
+        }
+        let contents = "<nav aria-label=\"Table of contents\">\n" + items.joined(separator: "\n") + "\n</nav>"
+        return blocks.compactMap { node in
+            if case .heading(let level, let range, _, let children) = node, let id = ids[range.location] {
+                let tag = min(max(level, 1), 6)
+                return "<h\(tag) id=\"\(id)\">\(renderInlines(children, ns: ns, env: env))</h\(tag)>"
+            }
+            if case .paragraph(let range, _) = node, !items.isEmpty,
+               ns.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("[toc]") == .orderedSame {
+                return contents
+            }
+            return block(for: node, ns: ns, env: env)
+        }.joined(separator: "\n")
     }
 
     /// Extension lookup threaded through the render walk.

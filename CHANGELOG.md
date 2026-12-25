@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Offer a clickable `[TOC]` preview and optional matching anchors in HTML. Update links on source edits without rewriting the marker.
+
 - Add an optional memory-only SwiftMath vector renderer with separate display and inline styles. Preserve the existing renderer protocol via a default block implementation.
 
 - Search offscreen table cells from their stored layout and map only actual matches back to Markdown.

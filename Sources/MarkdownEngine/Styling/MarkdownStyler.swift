@@ -33,6 +33,7 @@ extension MarkdownStyler {
         let code: [MarkdownToken]   // codeBlock + inlineCode, for isInsideCodeBlock checks
         let codeBlock: [IndexedToken]
         let footnoteExclusions: [NSRange]
+        var contents: ContentsSnapshot? = nil
     }
 
     struct StylingContext {
@@ -264,6 +265,9 @@ enum MarkdownStyler {
         let imgMs = Double(DispatchTime.now().uptimeNanoseconds - imgT0) / 1_000_000
         result += styleTables(ctx)
         result += styleDiagramBlocks(ctx)
+        if configuration.rendersTableOfContents {
+            result += styleContents(ctx, selection: selection ?? NSRange(location: caretLocation, length: 0))
+        }
         PerfTrace.note { "  styleAttributes: ast=\(String(format: "%.2f", astMs))ms latex+img4=\(String(format: "%.2f", imgMs))ms styledRanges=\(result.count)" }
         return result
     }
