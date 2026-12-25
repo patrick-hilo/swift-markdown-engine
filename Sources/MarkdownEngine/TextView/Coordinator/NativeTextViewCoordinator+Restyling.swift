@@ -541,6 +541,14 @@ extension NativeTextViewCoordinator {
 
         lastSyncedText = source
         lastComputedStorage = source
+        // The next proposed edit is relative to the restored text. Keeping
+        // the earlier length can make that edit look like a replacement.
+        previousDisplayLength = new.length
+        pendingEditedRange = nil
+        pendingEditCount = 0
+        pendingTextMutation = nil
+        pendingBacktickWindow = nil
+        pendingPreEditActiveTokenIndices = nil
         activeTokenIndices = activeTokenIndices(parsed: parsed, selection: selection, in: new, suppressed: !view.isEditable)
         restyleTextView(view, paragraphCandidates: [line], tokens: parsed.tokens,
                         classified: parsed.classified, blocks: parsed.blocks, localEdit: true)

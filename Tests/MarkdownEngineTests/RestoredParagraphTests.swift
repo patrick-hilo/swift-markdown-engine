@@ -20,6 +20,7 @@ struct RestoredParagraphTests {
         view.string = replacement
         view.setSelectedRange(NSRange(location: selection, length: 0))
         guard coordinator.adoptRestoredParagraph(replacement, in: view) else { return false }
+        #expect(coordinator.previousDisplayLength == replacement.utf16.count)
         #expect(coordinator.lastComputedStorage == replacement)
         #expect(coordinator.lastSyncedText == replacement)
         #expect(coordinator.parseState.currentBlocks == BlockParser.computeBlocks(replacement))
