@@ -89,7 +89,11 @@ struct InlineSpanDensityTests {
             extensions: [HighlightExtension(), StrikethroughExtension()]
         ).extensionRegistry
 
-        #expect(fingerprint(corpus(4000), registry: registry) == "b74649ffbbbe237a")
+        // Recorded on 1a2bd74 (before 5daf294), applying only the three
+        // bracket-matching hunks from 5daf294..f5b418c in InlineParser.swift.
+        // This reference still uses linear scans. Balanced link labels change
+        // 131 of the old trees (b74649ffbbbe237a), all containing "](".
+        #expect(fingerprint(corpus(4000), registry: registry) == "4cf8b466ec638620")
     }
 
     // MARK: - Cost curve
