@@ -58,7 +58,7 @@ extension NativeTextViewCoordinator {
         // onto the live storage.
         let textChanges = PerfTrace.measure("setString") {
             // The length check spares the O(n) bridge and compare on the first open.
-            (textView.textStorage?.length ?? -1) != (displayText as NSString).length || textView.string != displayText
+            (textView.textStorage?.length ?? -1) != (displayText as NSString).length || !Self.sameSource(textView.string, displayText)
         }
         if textChanges { parseGeneration &+= 1 }
         lastSyncedText = text

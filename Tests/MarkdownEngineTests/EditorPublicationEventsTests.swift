@@ -50,6 +50,25 @@ struct EditorPublicationEventsTests {
         return (coordinator, tv, sink)
     }
 
+    @Test func equivalentUnicodePublishesLiteralSource() async {
+        for raw in [false, true] {
+            for (old, new) in [("é", "e\u{301}"), ("a\u{301}\u{323}", "a\u{323}\u{301}")] {
+                #expect(old == new)
+                #expect(!NativeTextViewCoordinator.sameSource(old, new))
+                let (coordinator, view, sink) = makeEditor(old, rawSourceMode: raw)
+                let all = NSRange(location: 0, length: old.utf16.count)
+                view.setSelectedRange(all)
+                view.insertText(new, replacementRange: all)
+                await withCheckedContinuation { continuation in
+                    DispatchQueue.main.async { continuation.resume() }
+                }
+                #expect(sink.text.utf8.elementsEqual(new.utf8))
+                #expect(sink.events == ["will", "binding", "did"])
+                #expect(coordinator.lastSyncedText.utf8.elementsEqual(new.utf8))
+            }
+        }
+    }
+
     @Test("will fires inside textDidChange, did fires after the binding is written")
     func pairBracketsTheBindingWrite() async {
         let (_, tv, sink) = makeEditor("alpha")

@@ -672,7 +672,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
             return
         }
         if context.coordinator.didInitialFormatting
-            && context.coordinator.lastSyncedText == text
+            && NativeTextViewCoordinator.sameSource(context.coordinator.lastSyncedText, text)
             && !fontChanged {
             return
         }
@@ -745,7 +745,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         context.coordinator.fontSize = fontSize
         // Debug-only breakdown of the open path, printed like a keystroke frame.
         PerfTrace.begin(docLength: (text as NSString).length)
-        PerfTrace.note { "rebuild: switch=\(isNodeSwitch) font=\(fontChanged) raw=\(rawSourceModeChanged) initial=\(!context.coordinator.didInitialFormatting) textDiffers=\(context.coordinator.lastSyncedText != text)" }
+        PerfTrace.note { "rebuild: switch=\(isNodeSwitch) font=\(fontChanged) raw=\(rawSourceModeChanged) initial=\(!context.coordinator.didInitialFormatting) textDiffers=\(!NativeTextViewCoordinator.sameSource(context.coordinator.lastSyncedText, text))" }
         PerfTrace.measure("rebuild") {
             context.coordinator.rebuildTextStorageAndStyle(
                 textView,

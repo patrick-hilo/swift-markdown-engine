@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Compare the literal UTF-16 source during editor publication and external updates. Preserve equivalent but differently composed Unicode spellings.
+
 - Reuse the edited display string as storage for pages without hidden link metadata. Rebuild if the expected lengths disagree.
 
 - Keep distant selection styling local to each end. Relocate the TextKit viewport before a long reveal to keep the settled line and avoid a second full layout.

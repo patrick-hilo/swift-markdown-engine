@@ -103,6 +103,13 @@ extension NativeTextViewCoordinator {
         return result
     }
 
+    // Swift String equality normalizes canonically equivalent spellings.
+    // The editor must preserve the exact file representation. Compare
+    // UTF-16 literally, rejecting most keystrokes by length alone.
+    static func sameSource(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.utf16.count == rhs.utf16.count && (lhs as NSString).isEqual(to: rhs)
+    }
+
     /// The one place the display text reaches the `text` binding. The write is
     /// deferred by a main-queue turn so SwiftUI is not re-entered from inside
     /// AppKit's edit; `onTextWillPublish` and `onTextDidPublish` bracket that
@@ -132,7 +139,7 @@ extension NativeTextViewCoordinator {
             pendingEditCount = 0
             pendingEditedRange = nil
             guard !tv.hasMarkedText() else { return }
-            if tv.string != lastSyncedText {
+            if !Self.sameSource(tv.string, lastSyncedText) {
                 publishToBinding(tv.string)
             }
             if let bottomTextView = tv as? NativeTextView,
@@ -233,7 +240,7 @@ extension NativeTextViewCoordinator {
                        "wiki incremental splice diverged from full rebuild")
             }
 #endif
-            if storageState.storage != self.lastSyncedText {
+            if !Self.sameSource(storageState.storage, lastSyncedText) {
                 publishToBinding(storageState.storage)
             }
         }
