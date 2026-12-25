@@ -32,6 +32,7 @@ extension MarkdownStyler {
         let table: [IndexedToken]
         let code: [MarkdownToken]   // codeBlock + inlineCode, for isInsideCodeBlock checks
         let codeBlock: [IndexedToken]
+        let footnoteExclusions: [NSRange]
     }
 
     struct StylingContext {
@@ -250,6 +251,7 @@ enum MarkdownStyler {
             text: text, fontName: fontName, fontSize: fontSize,
             caretLocation: caretLocation, selection: selection, wikiLinkIDProvider: wikiLinkIDProvider,
             scopedRanges: scopedRanges, precomputedBlocks: precomputedBlocks,
+            footnoteExclusions: classified?.footnoteExclusions,
             configuration: configuration
         )
         let astMs = Double(DispatchTime.now().uptimeNanoseconds - astT0) / 1_000_000

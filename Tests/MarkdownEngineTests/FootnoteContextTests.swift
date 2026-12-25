@@ -11,6 +11,70 @@ private struct Footnote: MarkdownExtension {
 }
 
 struct FootnoteContextTests {
+    @Test func shiftingWordEditsMatchesAFullContextScan() {
+        let source = """
+        ---
+        title: "title"
+        ---
+        Alpha bravo [^a] and [linked words](file.md) here.
+        [^a]: definition
+
+        <div>
+        Literal [^b]
+        </div>
+
+        <!-- note
+        Plain words [^c]
+        -->
+        Before <span>text</span> and [^end].
+        """
+        let registry = ExtensionRegistry(extensions: [Footnote()])
+        let original = Array(source.utf16)
+        let ranges = FootnoteContext.protectedRanges(in: source as NSString)
+        var covered = 0
+        for offset in 0..<original.count {
+            for replacement in ["", "q", " new word "] {
+                let length = replacement.isEmpty ? 1 : 0
+                let affected = NSRange(location: offset, length: length)
+                let updated = (source as NSString).replacingCharacters(in: affected, with: replacement)
+                let diff = BufferDiff(changeStart: offset, changeEndOld: offset + length,
+                                      changeEndNew: offset + replacement.utf16.count, delta: replacement.utf16.count - length)
+                guard FootnoteContext.canShiftAfterWordEdit(old: original, new: Array(updated.utf16), diff: diff) else { continue }
+                covered += 1
+                let expected = FootnoteContext.protectedRanges(in: updated as NSString)
+                #expect(FootnoteContext.shifted(ranges, diff: diff) == expected)
+                let state = DocumentParseState()
+                _ = state.tokens(for: source, edit: nil, registry: registry)
+                let change = ParseEditDescriptor(editedRange: NSRange(location: offset, length: replacement.utf16.count), delta: diff.delta)
+                let actual = state.tokens(for: updated, edit: change, registry: registry)
+                #expect(state.currentFootnoteRanges == expected)
+                let tokens = MarkdownTokenizer.fullTokens(blocks: BlockParser.computeBlocks(updated, registry: registry),
+                                                          ns: updated as NSString, registry: registry)
+                #expect(actual.map(\.kind) == tokens.map(\.kind))
+                #expect(actual.map(\.range) == tokens.map(\.range))
+            }
+        }
+        #expect(covered > 70)
+    }
+
+    @Test func ambiguousEditsNeverShiftFootnoteProtectionBlindly() {
+        for (old, new) in [
+            ("Text [a] (file)", "Text [a](file)"),
+            ("Text [x^a]", "Text [^a]"),
+            ("Text <!-x- comment", "Text <!-- comment"),
+            ("Text --x>", "Text -->"),
+            ("text", "   text"),
+            ("word", "w\nord"),
+            ("<di>", "<div>"),
+            ("<!-- [^x]\nWord", "<!-- [^x]\nWords"),
+            ("A", "[^A]")
+        ] {
+            let a = Array(old.utf16), b = Array(new.utf16)
+            guard let diff = BlockParser.scanDiff(old: a, new: b) else { continue }
+            #expect(!FootnoteContext.canShiftAfterWordEdit(old: a, new: b, diff: diff))
+        }
+    }
+
     @Test func referencesAndProtectedContexts() {
         let source = """
         ---

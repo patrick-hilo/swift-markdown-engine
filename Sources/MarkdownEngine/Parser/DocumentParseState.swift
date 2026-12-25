@@ -45,12 +45,21 @@ final class DocumentParseState {
         return blocks
     }
 
+    /// Same document version as currentBlocks, also used to style the
+    /// result without re-running all footnote checks on the main thread.
+    var currentFootnoteRanges: [NSRange] {
+        lock.lock(); defer { lock.unlock() }
+        return footnoteProtectedRanges
+    }
+
     /// Drop all state (document switch / full rebuild) — the next parse
     /// re-extracts and re-parses from scratch.
     func invalidate() {
         lock.lock()
         valid = false
-        chars = []; blocks = []; tokens = []
+        chars = []; blocks = []; tokens = []; footnoteProtectedRanges = []
+        footnoteContextChanged = false
+        frontMatterChanged = false
         lock.unlock()
     }
 
@@ -113,10 +122,18 @@ final class DocumentParseState {
             }
         }
 
-        var registry = registry.preparingFootnoteContext(in: ns)
-        footnoteContextChanged = wasValid && diff.map {
-            FootnoteContext.protectionChanged(old: previousProtectedRanges, new: registry.footnoteExcludedRanges, diff: $0)
-        } == true
+        var registry = registry
+        if wasValid, !registry.footnoteContextPrepared, let diff,
+           FootnoteContext.canShiftAfterWordEdit(old: prevChars, new: newChars, diff: diff) {
+            registry.footnoteExcludedRanges = FootnoteContext.shifted(previousProtectedRanges, diff: diff)
+            registry.footnoteContextPrepared = true
+            footnoteContextChanged = false
+        } else {
+            registry = registry.preparingFootnoteContext(in: ns)
+            footnoteContextChanged = wasValid && diff.map {
+                FootnoteContext.protectionChanged(old: previousProtectedRanges, new: registry.footnoteExcludedRanges, diff: $0)
+            } == true
+        }
         registry.footnoteContextChanged = footnoteContextChanged
         let tBuffer = DispatchTime.now().uptimeNanoseconds
 

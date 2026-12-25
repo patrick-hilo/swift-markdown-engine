@@ -31,6 +31,7 @@ enum MarkdownASTStyler {
         wikiLinkIDProvider: @escaping (NSRange) -> String? = { _ in nil },
         scopedRanges: [NSRange]? = nil,
         precomputedBlocks: [Block]? = nil,
+        footnoteExclusions: [NSRange]? = nil,
         configuration: MarkdownEditorConfiguration = .default
     ) -> [StyledRange] {
         let baseFont = NSFont(name: fontName, size: fontSize) ?? .systemFont(ofSize: fontSize)
@@ -53,8 +54,13 @@ enum MarkdownASTStyler {
         codePara.maximumLineHeight = codeLineHeight
         // precomputed=0 ⇒ the document is parsed a SECOND time here (the rebuild already parsed it).
         // Ahead of `ctx` because the ordered-list display numbers are derived from these blocks.
+        var registry = configuration.extensionRegistry
+        if let footnoteExclusions {
+            registry.footnoteExcludedRanges = footnoteExclusions
+            registry.footnoteContextPrepared = true
+        }
         let blocks = DocumentAST.parse(text, scopedRanges: scopedRanges, precomputedBlocks: precomputedBlocks,
-                                       registry: configuration.extensionRegistry)
+                                       registry: registry)
         let ctx = Ctx(
             ns: ns,
             fontName: fontName,

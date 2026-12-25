@@ -11,7 +11,11 @@ enum FootnoteContext {
     ].map { try! NSRegularExpression(pattern: $0) }
 
     static func protectionChanged(old: [NSRange], new: [NSRange], diff: BufferDiff) -> Bool {
-        let previous = old.map { range -> NSRange in
+        shifted(old, diff: diff) != new
+    }
+
+    static func shifted(_ old: [NSRange], diff: BufferDiff) -> [NSRange] {
+        old.map { range -> NSRange in
             func shifted(_ position: Int) -> Int {
                 if position <= diff.changeStart { return position }
                 if position >= diff.changeEndOld { return position + diff.delta }
@@ -20,7 +24,31 @@ enum FootnoteContext {
             let start = shifted(range.location)
             return NSRange(location: start, length: max(0, shifted(NSMaxRange(range)) - start))
         }
-        return previous != new
+    }
+
+    /// With plain word boundaries on both sides, a one-line edit cannot
+    /// create a fence, a comment delimiter, a tag or a link. Both variants
+    /// must start with a letter so trimming, lists and definitions can't
+    /// change how the line affects later lines. Anything else is rescanned.
+    static func canShiftAfterWordEdit(old: [unichar], new: [unichar], diff: BufferDiff) -> Bool {
+        func letter(_ c: unichar) -> Bool { (65...90).contains(c) || (97...122).contains(c) }
+        func newline(_ c: unichar) -> Bool { c == 10 || c == 13 }
+        func word(_ c: unichar) -> Bool { letter(c) || (48...57).contains(c) || c == 32 }
+        let start = diff.changeStart
+        guard start >= 0, start <= min(old.count, new.count) else { return false }
+        var first = start
+        while first > 0, !newline(old[first - 1]) {
+            if start - first >= 2048 || [0x85, 0x2028, 0x2029].contains(old[first - 1]) { return false }
+            first -= 1
+        }
+        guard start == first || word(old[start - 1]) else { return false }
+        func safe(_ bytes: [unichar], end: Int) -> Bool {
+            guard first < bytes.count, letter(bytes[first]), end >= start,
+                  end < bytes.count, end - start <= 2048 else { return false }
+            if !newline(bytes[end]), !word(bytes[end]) { return false }
+            return bytes[start..<end].allSatisfy(word)
+        }
+        return safe(old, end: diff.changeEndOld) && safe(new, end: diff.changeEndNew)
     }
 
     static func protectedRanges(in source: NSString) -> [NSRange] {

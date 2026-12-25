@@ -373,7 +373,8 @@ extension NativeTextViewCoordinator {
                 inlineLatex: inlineLatexIdx, blockLatex: blockLatexIdx,
                 imageEmbed: imageEmbedIdx, imageLink: imageLinkIdx,
                 table: tableIdx, code: codeTokens,
-                codeBlock: codeBlockTokensWithIndices.map { ($0.index, $0.token) }),
+                codeBlock: codeBlockTokensWithIndices.map { ($0.index, $0.token) },
+                footnoteExclusions: parseState.currentFootnoteRanges),
             version: parsedDocumentVersion
         )
         cachedParsedText = text
