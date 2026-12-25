@@ -33,6 +33,26 @@ struct RestoredParagraphTests {
         #expect(adopt(end, start, selection: 6))
     }
 
+    @Test func acceptsUnchangedATXHeadingSyntaxInEitherDirection() {
+        for level in 1...6 {
+            let prefix = String(repeating: "#", count: level) + " "
+            let before = "Top\n\n" + prefix + "Überblick\n\nParagraph.\n"
+            let after = "Top\n\n" + prefix + "Ü!berblick\n\nParagraph.\n"
+            #expect(adopt(before, after, selection: 7 + level))
+            #expect(adopt(after, before, selection: 7 + level))
+        }
+    }
+
+    @Test func rejectsHeadingStructureChangesAndLiteralLookalikes() {
+        #expect(!adopt("# A\n", "## A\n", selection: 3))
+        #expect(!adopt("# A\n", "A\n", selection: 1))
+        #expect(!adopt("A\n", "# A\n", selection: 3))
+        #expect(!adopt("# A\n", "# *A*\n", selection: 3))
+        #expect(!adopt("~~~\n# A\n~~~\n", "~~~\n# B\n~~~\n", selection: 7))
+        #expect(!adopt("####### A\n", "####### B\n", selection: 8))
+        #expect(!adopt("# A\n", "# A\r", selection: 2))
+    }
+
     @Test func fallsBackForStructuralOrDistantChanges() {
         #expect(!adopt("A\n\nB\n", "A\n\nC\n", selection: 0))
         #expect(!adopt("A\n\nB\n", "C\n\nD\n", selection: 0))

@@ -498,7 +498,7 @@ extension NativeTextViewCoordinator {
     /// A native undo may change text storage without textDidChange. The
     /// host then publishes the restored source. When both sides already
     /// agree, rebuilding the view would wipe the attributes and layout of
-    /// every untouched paragraph. Limit this path to one plain body line.
+    /// every untouched paragraph. Limit this path to one simple line.
     func adoptRestoredParagraph(_ source: String, in view: NativeTextView) -> Bool {
         guard !configuration.rawSourceMode, !isWritingToolsActive, !stagedStylingActive, !view.hasMarkedText(),
               wikiLinkMetadata.isEmpty, (lastComputedStorage as NSString).isEqual(to: lastSyncedText),
@@ -512,21 +512,32 @@ extension NativeTextViewCoordinator {
         guard prior.location == line.location, prior.length <= 4096,
               old.length - prior.length == new.length - line.length else { return false }
 
-        func isPlain(_ line: String) -> Bool {
-            let text = line.trimmingCharacters(in: .newlines)
-            return text.first?.isLetter == true && text.allSatisfy {
-                $0.isLetter || $0.isNumber || " .,:;!?".contains($0)
+        // Changing a heading's words is local too. A level change, a new
+        // marker or a different line ending must still take the rebuild path.
+        func shape(_ line: String) -> (level: Int, ending: Character?)? {
+            var body = line[...]
+            let ending = body.last?.isNewline == true ? body.removeLast() : nil
+            let level = body.prefix { $0 == "#" }.count
+            if level > 0 {
+                guard level <= 6 else { return nil }
+                body = body.dropFirst(level)
+                guard body.first == " " else { return nil }
+                body = body.dropFirst()
             }
+            guard body.first?.isLetter == true, body.allSatisfy({
+                $0.isLetter || $0.isNumber || " .,:;!?".contains($0)
+            }) else { return nil }
+            return (level, ending)
         }
         let replacement = new.substring(with: line)
         let original = old.substring(with: prior)
-        guard isPlain(replacement), isPlain(original),
-              original.last?.isNewline == replacement.last?.isNewline,
+        guard let before = shape(original), let after = shape(replacement), before == after,
               new.isEqual(to: old.replacingCharacters(in: prior, with: replacement)) else { return false }
+        let kind: BlockKind = before.level == 0 ? .paragraph : .heading
         parseGeneration &+= 1
         let parsed = parsedDocument(for: source)
         guard !parseState.frontMatterChanged, !parseState.footnoteContextChanged,
-              parsed.blocks.contains(where: { $0.range == line && $0.kind == .paragraph }) else { return false }
+              parsed.blocks.contains(where: { $0.range == line && $0.kind == kind }) else { return false }
 
         lastSyncedText = source
         lastComputedStorage = source
