@@ -34,6 +34,7 @@ final class TableCellEditor: NSTextView, NSTextViewDelegate {
         textColor = owner.configuration.theme.bodyText
         backgroundColor = .textBackgroundColor
         textContainerInset = NSSize(width: 6, height: 6)
+        container.widthTracksTextView = true
         string = source.text
         delegate = self
         setAccessibilityLabel("Table cell, row \(cell.row + 1), column \(cell.column + 1)")
@@ -48,6 +49,15 @@ final class TableCellEditor: NSTextView, NSTextViewDelegate {
 
     deinit {
         if let changeObserver { NotificationCenter.default.removeObserver(changeObserver) }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let standard = super.menu(for: event)
+        guard let commands = owner?.menuForTableCell(cell) else { return standard }
+        guard let menu = standard?.copy() as? NSMenu else { return commands }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: commands.title, action: nil, keyEquivalent: "").submenu = commands
+        return menu
     }
 
     func textDidChange(_ notification: Notification) {
@@ -111,7 +121,10 @@ final class TableCellEditor: NSTextView, NSTextViewDelegate {
 
 extension NativeTextView {
     override func keyDown(with event: NSEvent) {
-        if tablePointer != nil { cancelTableTextPointer() }
+        if tablePointer != nil || tableEdgeMove != nil {
+            cancelTableTextPointer()
+            if event.keyCode == 53 { return }
+        }
         if event.keyCode == 48, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
            beginTableCellEditingForSelection(), let field = tableCellEditor {
             moveFromTableCell(field, backwards: event.modifierFlags.contains(.shift))
@@ -225,12 +238,16 @@ extension NativeTextView {
     }
 
     func tableCell(at point: CGPoint) -> RenderedTableCell? {
+        renderedTable(at: point)?.cell(at: point)
+    }
+
+    func renderedTable(at point: CGPoint) -> RenderedTable? {
         guard let manager = textLayoutManager else { return nil }
         let x = min(max(0, point.x - textContainerOrigin.x), max(0, (textContainer?.size.width ?? 1) - 1))
         guard let fragment = manager.textLayoutFragment(for: CGPoint(x: x, y: point.y - textContainerOrigin.y)) as? MarkdownTextLayoutFragment else { return nil }
         let origin = fragment.layoutFragmentFrame.origin
         return fragment.renderedTables(at: CGPoint(x: origin.x + textContainerOrigin.x, y: origin.y + textContainerOrigin.y))
-            .compactMap { $0.cell(at: point) }.first
+            .first { $0.viewport.contains(point) }
     }
 
     func beginTableCellEditing(at point: CGPoint) -> Bool {
@@ -267,10 +284,29 @@ extension NativeTextView {
 
     private func positionTableCellEditor(_ field: TableCellEditor) {
         guard let scroll = field.enclosingScrollView else { return }
-        let available = field.cell.viewport
+        var available = field.cell.viewport
+        var y = field.cell.rect.minY
+        if window?.windowController is any MarkdownTableActions {
+            // Leave both grips reachable even while this cell is being edited.
+            available.origin.x += 7
+            available.size.width = max(1, available.width - 7)
+            if field.cell.row == 0 { y = max(y, available.minY + 5) }
+        }
         let width = min(max(160, field.cell.rect.width), available.width)
         let x = max(available.minX, min(field.cell.rect.minX, available.maxX - width))
-        scroll.frame = CGRect(x: x, y: field.cell.rect.minY, width: width, height: max(64, field.cell.rect.height))
+        // A rendered row can be taller than the document viewport. Cap
+        // only the editor's clip area. Keep the text itself scrollable.
+        let visible = visibleRect
+        let overlap = field.cell.rect.intersection(visible)
+        let height = max(64, overlap.isEmpty ? min(field.cell.rect.height, visible.height)
+                                           : overlap.maxY - max(y, overlap.minY))
+        if !overlap.isEmpty {
+            // Cover the entire visible cell so its rendered contents do
+            // not reappear beneath a different part of the editor text.
+            y = max(visible.minY, min(y, visible.maxY - height))
+        }
+        scroll.frame = CGRect(x: x, y: y, width: width, height: height)
+        field.minSize = NSSize(width: 0, height: scroll.contentSize.height)
         field.setFrameSize(CGSize(width: scroll.contentSize.width, height: max(scroll.contentSize.height, field.frame.height)))
     }
 

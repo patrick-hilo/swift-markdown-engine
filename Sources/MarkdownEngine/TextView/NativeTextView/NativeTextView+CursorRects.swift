@@ -20,6 +20,8 @@ extension NativeTextView {
             if isEditable { NSCursor.arrow.set() }
         } else if configuration.rendersTableOfContents, contentsItem(at: convert(event.locationInWindow, from: nil)) != nil {
             NSCursor.pointingHand.set()
+        } else if isOverTableEdge(event) {
+            NSCursor.openHand.set()
         } else if isEditable, isOverTaskCheckboxBox(event) {
             // The box is a clickable control, not text. super sets the I-beam
             // on every move, so setting the arrow after it flickers — skip
@@ -42,6 +44,8 @@ extension NativeTextView {
             if isEditable { NSCursor.arrow.set() }
         } else if configuration.rendersTableOfContents, contentsItem(at: convert(event.locationInWindow, from: nil)) != nil {
             NSCursor.pointingHand.set()
+        } else if isOverTableEdge(event) {
+            NSCursor.openHand.set()
         } else if isEditable, isOverTaskCheckboxBox(event) {
             NSCursor.arrow.set()
         } else if isEditable, isOverWideTableScroller(event) {

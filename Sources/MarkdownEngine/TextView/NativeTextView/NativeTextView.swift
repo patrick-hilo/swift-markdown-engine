@@ -100,6 +100,7 @@ final class NativeTextView: NSTextView {
 
     var tableTextSelection: TableTextSelection?
     var tablePointer: TablePointer?
+    var tableEdgeMove: TableEdgeMove?
     var tableDragTimer: Timer?
     var tableDragWindowPoint: CGPoint?
     /// The host's find matches in this view's string. Prose matches are painted

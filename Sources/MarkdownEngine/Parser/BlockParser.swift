@@ -288,6 +288,19 @@ enum BlockParser {
 
         func lineText(_ i: Int) -> String { nsText.substring(with: lines[i]) }
 
+        // A table rule needs at least "-|-", or "|-|" for one column.
+        // Look only at that line's prefix before scanning a long paragraph
+        // for pipes. Keep Unicode whitespace for the full check below.
+        func possibleRule(after index: Int) -> Bool {
+            guard index + 1 < lines.count else { return false }
+            let rule = lines[index + 1]
+            guard rule.length >= 3 else { return false }
+            switch nsText.character(at: rule.location) {
+            case 45, 58, 124, 9...13, 32, 128...: return true
+            default: return false
+            }
+        }
+
         // Once a run has no closer, a later run of at least the same
         // length cannot have one either. Avoid rescanning malformed input.
         var unmatched: [UInt8: Int] = [:]
@@ -309,20 +322,65 @@ enum BlockParser {
             return nil
         }
 
+        func blankLine(_ index: Int) -> Bool {
+            switch nsText.character(at: lines[index].location) {
+            case 10, 13: return true
+            case 33...126: return false
+            default: return isBlank(lineText(index))
+            }
+        }
+
+        // An ASCII letter at column zero can start prose, a table or an
+        // extension block. Avoid building a bridged String for plain prose.
+        func definitelyProse(_ index: Int) -> Bool {
+            guard registry.blockEntries.isEmpty else { return false }
+            switch nsText.character(at: lines[index].location) {
+            case 65...90, 97...122: return !possibleRule(after: index)
+            default: return false
+            }
+        }
+
+        // Paragraph: merge consecutive plain (non-blank, non-special) lines.
+        func paragraphEnd(_ i: Int) -> Int {
+            var end = i
+            while end + 1 < lines.count {
+                if blankLine(end + 1) { break }
+                if definitelyProse(end + 1) { end += 1; continue }
+                let next = lineText(end + 1)
+                if isThematicBreak(next) || isHeading(next) || isBlockquote(next) || isListItem(next) { break }
+                // A table (row + separator), a CLOSED code fence, a
+                // block-LaTeX run, or an extension fence interrupts it —
+                // an unclosed opener stays part of the paragraph.
+                if let opening = CodeFence(next), fenceCloseIndex(from: end + 1, opening: opening) != nil { break }
+                if possibleRule(after: end + 1), tableHeader(next, separator: lineText(end + 2)) { break }
+                if isBlockLatexOpen(next), blockLatexCloseIndex(from: end + 1) != nil { break }
+                if registry.blockEntry(opening: next) != nil { break }
+                end += 1
+            }
+            return end
+        }
+
         // 2. Classify + group.
         var blocks: [Block] = []
         if let header { blocks.append(Block(kind: .frontMatter, range: header)) }
         var i = 0
         while i < lines.count {
-            let line = lineText(i)
-
-            if isBlank(line) {
+            if blankLine(i) {
                 var end = i
-                while end + 1 < lines.count, isBlank(lineText(end + 1)) { end += 1 }
+                while end + 1 < lines.count, blankLine(end + 1) { end += 1 }
                 blocks.append(Block(kind: .blank, range: union(lines[i...end])))
                 i = end + 1
+                continue
+            }
+            if definitelyProse(i) {
+                let end = paragraphEnd(i)
+                blocks.append(Block(kind: .paragraph, range: union(lines[i...end])))
+                i = end + 1
+                continue
+            }
+            let line = lineText(i)
 
-            } else if let opening = CodeFence(line), let end = fenceCloseIndex(from: i, opening: opening) {
+            if let opening = CodeFence(line), let end = fenceCloseIndex(from: i, opening: opening) {
                 blocks.append(Block(kind: .fencedCode, range: union(lines[i...end])))
                 i = end + 1
 
@@ -347,7 +405,7 @@ enum BlockParser {
                 blocks.append(Block(kind: .list, range: union(lines[i...end])))
                 i = end + 1
 
-            } else if i + 1 < lines.count, tableHeader(line, separator: lineText(i + 1)) {
+            } else if possibleRule(after: i), tableHeader(line, separator: lineText(i + 1)) {
                 var end = i + 1
                 while end + 1 < lines.count, isTableRow(lineText(end + 1)) { end += 1 }
                 blocks.append(Block(kind: .table, range: union(lines[i...end])))
@@ -373,21 +431,7 @@ enum BlockParser {
                 i = end + 1
 
             } else {
-                // Paragraph: merge consecutive plain (non-blank, non-special) lines.
-                var end = i
-                while end + 1 < lines.count {
-                    let next = lineText(end + 1)
-                    if isBlank(next) || isThematicBreak(next)
-                        || isHeading(next) || isBlockquote(next) || isListItem(next) { break }
-                    // A table (row + separator), a CLOSED code fence, a
-                    // block-LaTeX run, or an extension fence interrupts it —
-                    // an unclosed opener stays part of the paragraph.
-                    if let opening = CodeFence(next), fenceCloseIndex(from: end + 1, opening: opening) != nil { break }
-                    if end + 2 < lines.count, tableHeader(next, separator: lineText(end + 2)) { break }
-                    if isBlockLatexOpen(next), blockLatexCloseIndex(from: end + 1) != nil { break }
-                    if registry.blockEntry(opening: next) != nil { break }
-                    end += 1
-                }
+                let end = paragraphEnd(i)
                 blocks.append(Block(kind: .paragraph, range: union(lines[i...end])))
                 i = end + 1
             }

@@ -87,6 +87,7 @@ extension NativeTextView: MarkdownTableTextAccess {
         let point = convert(event.locationInWindow, from: nil)
         guard let cell = tableCell(at: point), let table = renderedTable(at: cell.tableRange.location) else { return false }
         let source = (string as NSString).substring(with: table.range)
+        if beginTableEdgeMove(at: point, cell: cell, table: table, source: source) { return true }
         let content = TableTextContent(table: table, source: source)
         guard let index = tableTextIndex(at: point, table: table, content: content) else { return false }
         cancelTableTextPointer()
@@ -98,10 +99,23 @@ extension NativeTextView: MarkdownTableTextAccess {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard var pointer = tablePointer else { super.mouseDragged(with: event); return }
         let point = convert(event.locationInWindow, from: nil)
+        if let move = tableEdgeMove {
+            guard move.dragging || hypot(point.x - move.point.x, point.y - move.point.y) >= 3 else { return }
+            if !move.dragging, window?.isKeyWindow == true { NSCursor.closedHand.set() }
+            move.dragging = true
+            startTableDrag(with: event)
+            updateTableMove(move, at: point)
+            return
+        }
+        guard var pointer = tablePointer else { super.mouseDragged(with: event); return }
         guard pointer.dragging || hypot(point.x - pointer.point.x, point.y - pointer.point.y) >= 3 else { return }
         pointer.dragging = true; tablePointer = pointer
+        startTableDrag(with: event)
+        updateTableDragSelection(at: point)
+    }
+
+    private func startTableDrag(with event: NSEvent) {
         tableDragWindowPoint = event.locationInWindow
         if tableDragTimer == nil {
             let timer = Timer(timeInterval: 1.0 / configuration.dragSelection.ticksPerSecond, repeats: true) { [weak self] _ in
@@ -110,7 +124,6 @@ extension NativeTextView: MarkdownTableTextAccess {
             tableDragTimer = timer
             RunLoop.main.add(timer, forMode: .common)
         }
-        updateTableDragSelection(at: point)
     }
 
     private func updateTableDragSelection(at point: CGPoint) {
@@ -137,6 +150,10 @@ extension NativeTextView: MarkdownTableTextAccess {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if let move = tableEdgeMove {
+            finishTableMove(move, at: convert(event.locationInWindow, from: nil))
+            return
+        }
         guard let pointer = tablePointer else { super.mouseUp(with: event); return }
         cancelTableTextPointer()
         if !pointer.dragging { _ = beginTableCellEditing(at: pointer.point) }
@@ -145,23 +162,41 @@ extension NativeTextView: MarkdownTableTextAccess {
     func cancelTableTextPointer() {
         tableDragTimer?.invalidate(); tableDragTimer = nil
         tablePointer = nil; tableDragWindowPoint = nil
+        if let move = tableEdgeMove {
+            move.preview.removeFromSuperview()
+            if move.dragging, window?.isKeyWindow == true { NSCursor.iBeam.set() }
+            tableEdgeMove = nil
+        }
     }
 
     func performTableDragTick() {
         guard window != nil, !configuration.rawSourceMode,
-              let pointer = tablePointer, pointer.dragging, let held = tableDragWindowPoint,
-              let scroll = enclosingScrollView, let table = renderedTable(at: pointer.tableRange.location) else {
+              tableEdgeMove?.dragging == true || tablePointer?.dragging == true,
+              let start = tableEdgeMove?.target.range.location ?? tablePointer?.tableRange.location,
+              let held = tableDragWindowPoint, let scroll = enclosingScrollView, let table = renderedTable(at: start) else {
             cancelTableTextPointer(); return
         }
         let point = convert(held, from: nil)
         let edge = configuration.dragSelection.edgeTriggerDistance
         let visible = visibleRect
+        if let move = tableEdgeMove {
+            guard isEditable, window?.firstResponder === self,
+                  table.range == move.target.range, table.sourceID == move.sourceID else {
+                cancelTableTextPointer(); return
+            }
+            guard move.contains(point, table: table, visible: visible) else { return }
+        }
         let vertical: CGFloat = point.y < visible.minY + edge ? -1 : point.y > visible.maxY - edge ? 1 : 0
         var moved = false
-        if vertical != 0 {
+        if vertical != 0, tableEdgeMove?.axis != .column {
             let clip = scroll.contentView
             let old = clip.bounds.origin
-            let desired = old.y + vertical * configuration.dragSelection.scrollStepPerTick
+            var step = configuration.dragSelection.scrollStepPerTick
+            if tableEdgeMove != nil {
+                let remaining = vertical > 0 ? table.viewport.maxY - visible.maxY : visible.minY - table.viewport.minY
+                step = min(step, max(0, remaining))
+            }
+            let desired = old.y + vertical * step
             let constrained = clip.constrainBoundsRect(CGRect(origin: CGPoint(x: old.x, y: desired), size: clip.bounds.size))
             if constrained.origin != old {
                 (scroll as? ClampedScrollView)?.cancelPendingScrollRestore()
@@ -171,12 +206,19 @@ extension NativeTextView: MarkdownTableTextAccess {
                 moved = true
             }
         }
-        if let id = table.sourceID {
+        if tableEdgeMove?.axis != .row, let id = table.sourceID {
             let step: CGFloat = point.x < table.viewport.minX + edge ? -24 : point.x > table.viewport.maxX - edge ? 24 : 0
             let offset = min(max(0, table.offset + step), max(0, table.layout.size.width - table.viewport.width))
-            if offset != table.offset { tableHorizontalScrollOffsets[id] = offset; moved = true }
+            if offset != table.offset {
+                tableHorizontalScrollOffsets[id] = offset
+                if tableEdgeMove != nil { invalidateFragmentSurface(in: table.viewport) }
+                moved = true
+            }
         }
-        if moved { updateTableDragSelection(at: convert(held, from: nil)) }
+        guard moved else { return }
+        let current = convert(held, from: nil)
+        if let move = tableEdgeMove { updateTableMove(move, at: current) }
+        else { updateTableDragSelection(at: current) }
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -190,6 +232,8 @@ extension NativeTextView: MarkdownTableTextAccess {
             menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "")
             return menu
         }
+        if let cell = tableCell(at: convert(event.locationInWindow, from: nil)),
+           let menu = menuForTableCell(cell) { return menu }
         return super.menu(for: event)
     }
 

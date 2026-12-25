@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Check the next line before looking for table delimiters in prose. Avoid materializing ordinary paragraphs during block classification when there is no possible extension or table.
+- Keep a long table cell's editor within the visible document and allow scrolling to the last word without moving the page.
+
+- Let a host supply table context actions and move a data row or column by dragging its edge. A clipped preview and autoscroll leave the original text untouched until drop.
+
 - Recognize tables with optional outer pipes in the editor, HTML and plain text. Keep the header and alignment rule in sync and protect empty edge cells while editing or replacing their contents.
 
 - Offer optional print grouping for headings followed by a short paragraph, leaving navigation targets and image-only paragraphs unchanged.

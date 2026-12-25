@@ -18,6 +18,23 @@ public struct TableCommandTarget: Equatable, Sendable {
     func openTableCell(at start: Int, row: Int, column: Int) -> Bool
 }
 
+/// The dimension being reordered by a gesture at a rendered table edge.
+public enum TableMoveAxis: Sendable {
+    case row, column
+}
+
+/// An editor host may supply these actions from its window controller. The
+/// host owns the source (including hidden data) and performs one undoable edit.
+/// A nil handler keeps the standard text selection behaviour at that edge.
+@MainActor public protocol MarkdownTableActions: AnyObject {
+    /// Provide commands for the clicked cell without changing the selection.
+    func tableMenu(for target: TableCommandTarget, in view: NSTextView) -> NSMenu?
+    /// Capture the current document revision. The closure receives the
+    /// final index once on drop. Row zero is always the fixed header.
+    func beginTableMove(from target: TableCommandTarget, axis: TableMoveAxis,
+                        in view: NSTextView) -> (@MainActor (_ destination: Int) -> Void)?
+}
+
 extension NativeTextView: MarkdownTableEditing {
     public var tableCommandTarget: TableCommandTarget? {
         guard configuration.editsTableCells, isEditable, !configuration.rawSourceMode, !hasMarkedText(),
