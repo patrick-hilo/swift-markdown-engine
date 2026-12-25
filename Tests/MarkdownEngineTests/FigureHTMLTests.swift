@@ -88,6 +88,39 @@ struct FigureHTMLTests {
         #expect(!html.contains("style="))
     }
 
+    @Test func printGroupsBindOnlyShortProseToThePrecedingHeading() {
+        let doc = """
+        # First
+
+        **Formatted** body.
+
+        ## Contents
+
+        [TOC]
+
+        ## Icon
+
+        ![A](pic)
+
+        ### Wide
+
+        \(String(repeating: "very long ", count: 600))
+
+        ## Last
+
+        Plain text.
+        """
+        let html = MarkdownHTMLRenderer.html(from: doc, headingNavigation: true, groupHeadingAndText: true)
+        #expect(html.components(separatedBy: "class=\"heading-with-text\"").count == 3)
+        #expect(html.contains("<div class=\"heading-with-text\">\n<h1 id=\"first\">First</h1>\n<p><strong>Formatted</strong> body."))
+        #expect(html.contains("<h2 id=\"contents\">Contents</h2>\n<nav"))
+        #expect(html.contains("href=\"#last\""))
+        #expect(html.hasSuffix("</p>\n</div>"))
+        #expect(!MarkdownHTMLRenderer.html(from: doc, headingNavigation: true).contains("heading-with-text"))
+        let fragment = MarkdownHTMLRenderer.html(from: "## Text\n\nNote", groupHeadingAndText: true)
+        #expect(fragment == "<div class=\"heading-with-text\">\n<h2>Text</h2>\n<p>Note</p>\n</div>")
+    }
+
     @Test func damagedImagesDoNotHideReadableSource() {
         let md = "Text $a+b$"
         for (png, width, descent) in [(Data([1, 2, 3]), 100, 4),

@@ -85,6 +85,8 @@ public enum MarkdownHTMLRenderer {
     /// to render inlines and column alignment instead of plain escaped cells.
     /// Disable inlineStyles to omit styling from renderer-generated elements.
     /// Any custom extensions remain responsible for their own HTML.
+    /// Enable groupHeadingAndText to wrap a heading and its first short
+    /// paragraph in a container for paginated output.
     public static func html(
         from markdown: String,
         extensions: [any MarkdownExtension] = [],
@@ -94,7 +96,8 @@ public enum MarkdownHTMLRenderer {
         formattedTables: Bool = false,
         headingNavigation: Bool = false,
         referenceLinks: Bool = false,
-        inlineStyles: Bool = true
+        inlineStyles: Bool = true,
+        groupHeadingAndText: Bool = false
     ) -> String {
         let ns = markdown as NSString
         var env = Env(registry: ExtensionRegistry(
@@ -115,14 +118,35 @@ public enum MarkdownHTMLRenderer {
         let sourceBlocks = BlockParser.parse(markdown, registry: env.registry)
         if referenceLinks { env.references = ReferenceLinks.parse(in: ns, blocks: sourceBlocks) }
         let blocks = DocumentAST.parse(markdown, precomputedBlocks: sourceBlocks, registry: env.registry)
-        if headingNavigation { return withNavigation(blocks, ns: ns, env: env) }
-        let pieces = blocks.compactMap { block(for: $0, ns: ns, env: env) }
+        if headingNavigation { return withNavigation(blocks, ns: ns, env: env, grouping: groupHeadingAndText) }
+        return joined(blocks, ns: ns, grouping: groupHeadingAndText) { block(for: $0, ns: ns, env: env) }
+    }
+
+    private static func joined(_ blocks: [BlockNode], ns: NSString, grouping: Bool,
+                               render: (BlockNode) -> String?) -> String {
+        guard grouping else { return blocks.compactMap(render).joined(separator: "\n") }
+        var pieces: [String] = []
+        var followsHeading = false
+        for node in blocks {
+            guard let html = render(node) else { continue }
+            // WebKit can break after a heading even with break-after:avoid.
+            // Keep a short paragraph with it, but let long prose, pictures
+            // and the generated contents list flow across page boundaries.
+            if followsHeading, case .paragraph(let range, let children) = node,
+               range.length <= 1_024, html.hasPrefix("<p>"), !imageOnly(children, in: ns) {
+                let heading = pieces.removeLast()
+                pieces.append("<div class=\"heading-with-text\">\n\(heading)\n\(html)\n</div>")
+            } else {
+                pieces.append(html)
+            }
+            if case .heading = node { followsHeading = true } else { followsHeading = false }
+        }
         return pieces.joined(separator: "\n")
     }
 
     /// Use the same plain heading labels as the editor. Distinct, stable IDs
     /// let ordinary fragment links and the contents marker share destinations.
-    private static func withNavigation(_ blocks: [BlockNode], ns: NSString, env: Env) -> String {
+    private static func withNavigation(_ blocks: [BlockNode], ns: NSString, env: Env, grouping: Bool) -> String {
         var ids: [Int: String] = [:]
         var identifiers = HeadingIdentifiers()
         var items: [String] = []
@@ -136,7 +160,7 @@ public enum MarkdownHTMLRenderer {
             items.append("<div\(style)><a href=\"#\(id)\">\(escape(title))</a></div>")
         }
         let contents = "<nav aria-label=\"Table of contents\">\n" + items.joined(separator: "\n") + "\n</nav>"
-        return blocks.compactMap { node in
+        return joined(blocks, ns: ns, grouping: grouping) { node in
             if case .heading(let level, let range, _, let children) = node, let id = ids[range.location] {
                 let tag = min(max(level, 1), 6)
                 return "<h\(tag) id=\"\(id)\">\(renderInlines(children, ns: ns, env: env))</h\(tag)>"
@@ -146,7 +170,7 @@ public enum MarkdownHTMLRenderer {
                 return contents
             }
             return block(for: node, ns: ns, env: env)
-        }.joined(separator: "\n")
+        }
     }
 
     /// Extension lookup threaded through the render walk.
