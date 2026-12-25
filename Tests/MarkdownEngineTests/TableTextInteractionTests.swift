@@ -153,6 +153,40 @@ struct TableTextInteractionTests {
         #expect(h.view.tableCellEditor?.string == "old")
     }
 
+    @Test func precedingEditsMoveTheSearchAndHitTestRangesOfLaterTables() throws {
+        let source = "Intro.\n\n" + (0..<5).map { i in
+            "Block \(i).\n\n  | Name | Value |\n  |---|---|\n  | row\(i) | **needle** |\n\n"
+        }.joined()
+        let h = try Harness(source)
+        defer { h.close() }
+        func verify(_ reason: String) throws {
+            let text = h.view.string as NSString
+            let results = h.view.tableSearchResults(for: "needle")
+            #expect(results.matches.count == 5, "\(reason)")
+            #expect(results.tables.count == 5, "\(reason)")
+            for range in results.matches { #expect(text.substring(with: range) == "needle") }
+            let last = text.range(of: "  | Name", options: .backwards)
+            let table = try #require(h.view.renderedTable(at: last.location))
+            #expect(text.substring(with: table.range).contains("row4"))
+            let field = try #require(table.cell(row: 1, column: 0))
+            #expect(h.view.beginTableCellEditing(at: CGPoint(x: field.rect.midX, y: field.rect.midY)))
+            #expect(h.view.tableCellEditor?.string == "row4")
+            h.view.endTableCellEditing()
+        }
+        try verify("initial")
+        let first = (source as NSString).range(of: "row0")
+        h.view.setSelectedRange(first)
+        #expect(h.view.beginTableCellEditingForSelection())
+        let field = try #require(h.view.tableCellEditor)
+        field.insertText("a longer name 🧭", replacementRange: field.selectedRange())
+        h.view.endTableCellEditing()
+        try verify("cell insertion above")
+        h.view.insertText("I", replacementRange: NSRange(location: 0, length: 5))
+        try verify("shorter first paragraph")
+        h.view.restyleTableParagraphsForWidthChange()
+        try verify("width change")
+    }
+
     @Test func searchMapsEscapesInlineMarkupAndUnicodeToTheCorrectSource() throws {
         let source = "Intro\n\n|A|B|\n|-|-|\n|**😀 a** \\| [é](https://hidden.invalid)|`same` same|\n\nTail"
         let h = try Harness(source)

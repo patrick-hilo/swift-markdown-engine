@@ -467,6 +467,9 @@ extension MarkdownStyler {
         if let image { anchorAttrs[.latexImage] = image }
         if let tableLayout { anchorAttrs[.tableLayout] = tableLayout }
         for (key, value) in extraAnchorAttrs { anchorAttrs[key] = value }
+        if extraAnchorAttrs[.scrollableBlockFullRange] != nil {
+            anchorAttrs[.scrollableBlockInset] = anchorLocation - paraRange.location
+        }
         attrs.append((anchorRange, anchorAttrs))
 
         let trailingStart = anchorLocation + 1

@@ -440,9 +440,8 @@ extension NativeTextView {
         var ranges: [NSRange] = []
         var seen: Set<String> = []
         let fullRange = NSRange(location: 0, length: storage.length)
-        storage.enumerateAttribute(.scrollableBlockFullRange, in: fullRange, options: []) { value, _, _ in
-            guard let v = value as? NSValue else { return }
-            let r = v.rangeValue
+        storage.enumerateAttribute(.scrollableBlockFullRange, in: fullRange, options: []) { value, anchor, _ in
+            guard value != nil, let r = storage.currentBlockRange(at: anchor.location) else { return }
             let key = "\(r.location):\(r.length)"
             if seen.insert(key).inserted { ranges.append(r) }
         }

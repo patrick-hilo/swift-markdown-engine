@@ -50,6 +50,24 @@ extension NSAttributedString.Key {
     static let scrollableBlockSourceID = NSAttributedString.Key("ScrollableBlockSourceID")
     /// NSValue(range:) — full multi-line range of a rendered table, used to scope width-change restyles.
     static let scrollableBlockFullRange = NSAttributedString.Key("ScrollableBlockFullRange")
+    /// The anchor can be indented or follow a code fence.
+    static let scrollableBlockInset = NSAttributedString.Key("ScrollableBlockInset")
+}
+
+extension NSTextStorage {
+    /// TextKit moves attributes when text changes above a block, but it does
+    /// not adjust offsets stored *inside* their values. Rebase the original
+    /// length on the live anchor so unrelated edits need no table restyle.
+    func currentBlockRange(at anchor: Int) -> NSRange? {
+        guard anchor >= 0, anchor < length,
+              let original = attribute(.scrollableBlockFullRange, at: anchor, effectiveRange: nil) as? NSValue else { return nil }
+        let offset = attribute(.scrollableBlockInset, at: anchor, effectiveRange: nil) as? Int ?? 0
+        guard offset >= 0, offset <= anchor else { return nil }
+        let start = anchor - offset
+        let count = original.rangeValue.length
+        guard count > offset, count <= length - start else { return nil }
+        return NSRange(location: start, length: count)
+    }
 }
 
 public extension NSAttributedString.Key {
@@ -695,7 +713,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
         ts.enumerateAttribute(.tableLayout, in: range, options: []) { [weak self] value, attrRange, _ in
             guard let self, let layout = value as? TableLayout else { return }
 
-            let full = (ts.attribute(.scrollableBlockFullRange, at: attrRange.location, effectiveRange: nil) as? NSValue)?.rangeValue ?? attrRange
+            let full = ts.currentBlockRange(at: attrRange.location) ?? attrRange
             let view = self.textLayoutManager?.textContainer?.textView as? NativeTextView
             let decorate: (Int, Int, NSAttributedString) -> NSAttributedString = { row, column, cell in
                 view?.highlightedTableCell(cell, tableRange: full, row: row, column: column) ?? cell
@@ -1183,16 +1201,16 @@ extension MarkdownTextLayoutFragment {
         var tables: [RenderedTable] = []
         storage.enumerateAttribute(.tableLayout, in: range) { value, anchor, _ in
             guard let layout = value as? TableLayout,
-                  let source = storage.attribute(.scrollableBlockFullRange, at: anchor.location, effectiveRange: nil) as? NSValue else { return }
+                  let source = storage.currentBlockRange(at: anchor.location) else { return }
             if let box = scrollableBlockBox(in: storage, attrRange: anchor, point: point, naturalHeight: layout.size.height) {
                 let viewport = CGRect(origin: box.box.origin, size: CGSize(width: box.box.width, height: layout.size.height))
-                tables.append(RenderedTable(range: source.rangeValue, layout: layout, viewport: viewport,
+                tables.append(RenderedTable(range: source, layout: layout, viewport: viewport,
                                             offset: horizontalOffset(for: box), sourceID: box.sourceID))
             } else {
                 let offset = storage.attribute(.latexBlockOffsetY, at: anchor.location, effectiveRange: nil) as? CGFloat
                 guard let rect = blockImageDrawRect(attrRange: anchor, imageBounds: CGRect(origin: .zero, size: layout.size),
                                                     blockOffsetY: offset, point: point) else { return }
-                tables.append(RenderedTable(range: source.rangeValue, layout: layout, viewport: rect, offset: 0, sourceID: nil))
+                tables.append(RenderedTable(range: source, layout: layout, viewport: rect, offset: 0, sourceID: nil))
             }
         }
         return tables
