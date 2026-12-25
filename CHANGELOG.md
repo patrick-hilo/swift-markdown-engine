@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Use progressive height and the text insets during a staged open. Keep the final exact height, user scroll restoration and visible code controls.
+
 - Support explicit reference links, angle URLs and local heading navigation on request. Share heading IDs between HTML and the editor.
 
 - Recognize `\(…\)` math with an opt-in extension and skip unrelated extension scans in ordinary prose. Preserve ordinary escapes and unclosed pairs.

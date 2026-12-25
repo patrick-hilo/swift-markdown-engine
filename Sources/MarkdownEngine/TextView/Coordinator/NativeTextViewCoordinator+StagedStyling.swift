@@ -87,7 +87,16 @@ extension NativeTextViewCoordinator {
         stagedStylingContainerWidth = (textView as? NativeTextView)?.tableAvailableWidth ?? textView?.textContainer?.size.width ?? 0
         if let native = textView as? NativeTextView {
             native.contentHeightIsEstimated = true
-            native.estimatedContentHeightFloor = 0
+            // Seed a conservative scroll range without visiting the last
+            // fragment. After the first turn the measured head takes over.
+            let length = native.textStorage?.length ?? 0
+            let font = native.baseFont
+            let width = max(native.textContainer?.size.width ?? 0, 240)
+            let unitsPerLine = max(width / max(font.pointSize * 0.42, 1), 12)
+            let lines = max(CGFloat(parseState.currentBlocks.count), ceil(CGFloat(length) / unitsPerLine))
+            let lineHeight = layoutBridgeDefaultLineHeight(for: font, using: native.layoutBridge)
+            native.estimatedContentHeightFloor = native.configuration.heightBehavior == .scrolls
+                ? ceil(lineHeight * lines + native.textContainerInset.height * 2) : 0
         }
         scheduleStagedStylingTurn()
     }
@@ -207,6 +216,7 @@ extension NativeTextViewCoordinator {
         }
         native.pendingFullLayoutMeasure = true
         native.recalcOverscroll(for: scrollView, debugTag: "staged")
+        didEnsureLayoutForCurrentDocument = true
         (scrollView as? ClampedScrollView)?.clampToInsets()
     }
 

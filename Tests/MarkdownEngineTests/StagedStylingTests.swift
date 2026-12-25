@@ -312,6 +312,22 @@ struct StagedStylingTests {
         #expect(abs(textView.baseContentHeight - settled) < 0.5, "the staged finish left the exact height")
     }
 
+    @Test func provisionalResizeUsesSameInsetsAndFinalMeasuredHeight() async {
+        let (coordinator, view, scroll) = makeEditor()
+        view.textContainerInset = NSSize(width: 31, height: 13)
+        coordinator.rebuildTextStorageAndStyle(view, from: largeDocument())
+        view.pendingFullLayoutMeasure = true
+        view.recalcOverscroll(for: scroll)
+        let provisional = view.textContainerOrigin
+        #expect(view.contentHeightIsEstimated)
+        #expect(view.baseContentHeight > scroll.contentView.bounds.height)
+        #expect(!view.pendingFullLayoutMeasure)
+        await pump(coordinator)
+        #expect(view.textContainerOrigin == provisional)
+        let exact = view.measuredBaseContentHeight(minimumHeight: 1, forceFullLayout: true)
+        #expect(abs(view.baseContentHeight - exact) < 0.5)
+    }
+
     @Test func estimatedHeightFollowsTheLayoutAndARevealReachesTheTail() async {
         let (coordinator, textView, scrollView) = makeEditor()
         textView.configuration.readingWidth = 560   // the engine's own reveal path

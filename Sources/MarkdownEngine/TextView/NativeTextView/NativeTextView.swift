@@ -29,6 +29,19 @@ final class NativeTextView: NSTextView {
     /// the background layout has not got to yet. Cleared with the exact measurement.
     var contentHeightIsEstimated = false
     var estimatedContentHeightFloor: CGFloat = 0
+
+    /// A scrolling editor uses a top-left origin with literal insets.
+    /// Asking AppKit to derive this point when the host changes size calls
+    /// ensureLayout for every unstyled paragraph on macOS 27. Use the same
+    /// origin until the staged open hands measurement back to AppKit.
+    override var textContainerOrigin: NSPoint {
+        if contentHeightIsEstimated, configuration.heightBehavior == .scrolls, isFlipped {
+            let insets = textContainerInset
+            return NSPoint(x: insets.width, y: insets.height)
+        }
+        return super.textContainerOrigin
+    }
+
     var suppressAutoRevealOnce: Bool = false
     // Set by clickedOnLink during a mouseDown: did the delegate fire (so
     // mouseDown can re-dispatch a click AppKit dropped), and did it navigate

@@ -31,11 +31,16 @@ extension NativeTextView {
         // be replaced by the styled document or is being styled and laid out in stages
         // after the first frame, and the staged finish measures the exact height.
         if debugTag == "open" { pendingFullLayoutMeasure = false }
+        // Even a "partial" query from documentEnd asks TextKit to create
+        // every preceding fragment. During a staged open use the progressively
+        // measured prefix, including while SwiftUI settles the window width.
+        // An explicit restoration or the final pass still measures the end.
+        let useEstimate = contentHeightIsEstimated && configuration.heightBehavior == .scrolls && debugTag != "restore"
+        if useEstimate { pendingFullLayoutMeasure = false }
         var forcedFullLayout = pendingFullLayoutMeasure
-        var measured = measuredBaseContentHeight(
-            minimumHeight: lineHeight,
-            forceFullLayout: pendingFullLayoutMeasure
-        )
+        var measured = useEstimate
+            ? max(estimatedContentHeightFloor, ceil(lineHeight + textContainerInset.height * 2))
+            : measuredBaseContentHeight(minimumHeight: lineHeight, forceFullLayout: pendingFullLayoutMeasure)
         // A viewport jump can make TextKit report a transiently shorter document.
         // Verify a shrink that would cut off the current viewport before resizing:
         // resizing first lets AppKit clamp the clip view to that temporary height.
