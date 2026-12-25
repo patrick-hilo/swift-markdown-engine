@@ -437,6 +437,103 @@ struct TableTextDrawingTests {
     // its entry between two lookups. Each test uses a source string no other
     // test uses instead, which isolates its entries by key.
 
+    private func cachedGrid(_ source: String, width: CGFloat,
+                            configuration: MarkdownEditorConfiguration = .default) throws -> TableLayout {
+        let parsed = try #require(MarkdownStyler.parseTableSource(source))
+        return MarkdownStyler.tableLayout(for: source, parsed: parsed, ctx: makeContext(
+            for: source, configuration: configuration
+        ), availableWidth: width).layout
+    }
+
+    @Test func largeGridReusesOnlyByteIdenticalBodyCells() throws {
+        let source = "| Café | e |\n|---|---|\n"
+            + String(repeating: "| Café | Cafe\u{301} |\n", count: 100)
+        let grid = try cachedGrid(source, width: 437)
+        #expect(grid.bodyCells[0][0] === grid.bodyCells[99][0])
+        #expect(grid.headerCells[0] !== grid.bodyCells[0][0])
+        #expect(grid.bodyCells[0][0].string.utf8.elementsEqual("Café".utf8))
+        #expect(grid.bodyCells[0][1].string.utf8.elementsEqual("Cafe\u{301}".utf8))
+        let changed = source.replacingOccurrences(of: "| Café | e |", with: "| Changed | e |")
+        let updated = try cachedGrid(changed, width: 437)
+        #expect(updated.bodyCells[0][1].string.utf8.elementsEqual("Cafe\u{301}".utf8))
+        #expect(updated.bodyCells[50][0] === updated.bodyCells[60][0])
+    }
+
+    @Test func editedResizedAndReorderedGridsMatchFreshMeasurements() throws {
+        var rows = (1...72).map { "| **\($0)** | a fairly long run of words | a<br>b | [link](https://a) |" }
+        for (i, width) in [810.0, 300.0, 287.0, 472.0, 310.0, 925.0].enumerated() {
+            rows[i] = "| **\(i)** | changed text in row \(i) | **z**<br>\(i) | [new](https://b) |"
+            rows.swapAt(i, rows.count - 1 - i)
+            let source = "| n | a | b | c |\n|---|:---:|---:|---|\n" + rows.joined(separator: "\n")
+            let cached = try cachedGrid(source, width: width)
+            let fresh = try layout(source, width: width)
+            #expect(cached.columnWidths == fresh.columnWidths)
+            #expect(cached.rowContentHeights == fresh.rowContentHeights)
+            #expect(cached.rowTop == fresh.rowTop)
+            #expect(cached.size == fresh.size)
+            #expect(cached.bodyCells == fresh.bodyCells)
+        }
+    }
+
+    @Test func linkAndStrikeColorsBelongToTheLayoutKey() throws {
+        var first = MarkdownEditorConfiguration.default
+        first.extensions = [StrikethroughExtension()]
+        first.theme.link = .systemBlue
+        first.theme.strikethroughColor = .systemRed
+        var second = first
+        second.theme.link = .systemGreen
+        var third = first
+        third.theme.strikethroughColor = .systemOrange
+        let source = "| palette | marks |\n|---|---|\n"
+            + String(repeating: "| [name](https://a) | ~~text~~ |\n", count: 100)
+        let old = try cachedGrid(source, width: 582, configuration: first)
+        let link = try cachedGrid(source, width: 582, configuration: second)
+        let strike = try cachedGrid(source, width: 582, configuration: third)
+        #expect(link !== old)
+        #expect(strike !== old)
+        let freshLink = try layout(source, width: 582, configuration: second)
+        let freshStrike = try layout(source, width: 582, configuration: third)
+        #expect(link.bodyCells.first == freshLink.bodyCells.first)
+        #expect(strike.bodyCells.first == freshStrike.bodyCells.first)
+    }
+
+    @Test func sharedCellWidthsStayIndependentWhenOneColumnWraps() throws {
+        let repeated = "| alpha beta gamma | alpha beta gamma | 👩🏻‍💻 |"
+        let source = "| very very very long first heading | second | third |\n|---|---|---|\n"
+            + Array(repeating: repeated, count: 64).joined(separator: "\n")
+        for width in [340.0, 340.45, 277.0, 410.0, 550.0, 277.0] {
+            let measured = try cachedGrid(source, width: width)
+            let direct = try layout(source, width: width)
+            #expect(measured.bodyCells[0][0] === measured.bodyCells[63][1])
+            #expect(measured.columnWidths == direct.columnWidths)
+            #expect(measured.rowContentHeights == direct.rowContentHeights)
+            #expect(measured.columnLeft == direct.columnLeft)
+            #expect(measured.size == direct.size)
+        }
+    }
+
+    @Test func largeGridDoesNotReuseBakedFormulasAcrossAppearances() throws {
+        let source = "| formula | data |\n|---|---|\n"
+            + String(repeating: "| $x^2$ | 2 |\n", count: 80)
+        let parsed = try #require(MarkdownStyler.parseTableSource(source))
+        let ctx = latexContext(source)
+        let aqua = try #require(NSAppearance(named: .aqua))
+        let dark = try #require(NSAppearance(named: .darkAqua))
+        var light: TableLayout?
+        var night: TableLayout?
+        aqua.performAsCurrentDrawingAppearance {
+            light = MarkdownStyler.tableLayout(for: source, parsed: parsed, ctx: ctx, availableWidth: 612).layout
+        }
+        dark.performAsCurrentDrawingAppearance {
+            night = MarkdownStyler.tableLayout(for: source, parsed: parsed, ctx: ctx, availableWidth: 612).layout
+        }
+        let first = try #require(light?.bodyCells.first?.first)
+        let second = try #require(night?.bodyCells.first?.first)
+        let dayImage = try #require((first.attribute(.attachment, at: 0, effectiveRange: nil) as? NSTextAttachment)?.image)
+        let nightImage = try #require((second.attribute(.attachment, at: 0, effectiveRange: nil) as? NSTextAttachment)?.image)
+        #expect(dayImage !== nightImage)
+    }
+
     @Test func secondMeasurementIsServedFromCache() throws {
         let source = "| cached-second-request | table |\n|---|---|\n| 1 | 2 |"
         let parsed = try #require(MarkdownStyler.parseTableSource(source))

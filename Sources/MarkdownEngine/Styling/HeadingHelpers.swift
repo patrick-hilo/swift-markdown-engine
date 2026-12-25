@@ -35,6 +35,9 @@ enum HeadingHelpers {
     private static let widthCache: NSCache<NSString, NSNumber> = {
         let c = NSCache<NSString, NSNumber>()
         c.countLimit = 4096
+        // Collapsed table tails use this cache too. Do not retain thousands
+        // of old multi-line sources while the user is typing in one cell.
+        c.totalCostLimit = 2 * 1024 * 1024
         return c
     }()
 
@@ -44,7 +47,7 @@ enum HeadingHelpers {
             return CGFloat(cached.doubleValue)
         }
         let width = (text as NSString).size(withAttributes: [.font: font]).width
-        widthCache.setObject(NSNumber(value: Double(width)), forKey: key)
+        widthCache.setObject(NSNumber(value: Double(width)), forKey: key, cost: 128 + key.length * 2)
         return width
     }
 }

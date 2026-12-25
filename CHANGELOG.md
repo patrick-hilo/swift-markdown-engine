@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Reuse the measurements of unchanged cells in large tables. Bound the retained source text, honor link and strikethrough colors and avoid laying out hidden rows when editing a cell.
+
 - Check the next line before looking for table delimiters in prose. Avoid materializing ordinary paragraphs during block classification when there is no possible extension or table.
 - Keep a long table cell's editor within the visible document and allow scrolling to the last word without moving the page.
 

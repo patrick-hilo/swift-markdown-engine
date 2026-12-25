@@ -40,47 +40,30 @@ extension MarkdownStyler {
                       c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent)
     }
 
-    /// Resolving six colors per table per keystroke is measurable (10 tables ×
-    /// 6 appearance-scoped resolutions). The resolved prefix depends only on
-    /// the color INSTANCES + appearance + font, so memoize it by identity —
-    /// theme copies keep the same NSColor references across keystrokes.
+    /// Resolve dynamic colors once per palette and appearance. Keep the
+    /// palette alive while its addresses form the fast lookup key.
     private static let themeKeyLock = NSLock()
-    private static var themeKeyCache: [String: String] = [:]
+    private static var themeKeyCache: [String: (prefix: String, colors: [NSColor])] = [:]
 
     private static func themeKeyPrefix(ctx: StylingContext, appearance: NSAppearance) -> String {
         let theme = ctx.configuration.theme
-        let identity = "\(ctx.baseFont.fontName)|\(ctx.baseFont.pointSize)|\(appearance.name.rawValue)|"
-            + "\(ObjectIdentifier(theme.bodyText))|\(ObjectIdentifier(theme.mutedText))|"
-            + "\(ObjectIdentifier(theme.highlightColor))|\(ObjectIdentifier(ctx.codeBackgroundColor))|"
-            + "\(ObjectIdentifier(theme.latexLightModeText))|\(ObjectIdentifier(theme.latexDarkModeText))|"
-            + "\(ObjectIdentifier(type(of: ctx.services.latex)))"
-
+        let colors = [theme.bodyText, theme.mutedText, theme.link, theme.strikethroughColor,
+                      theme.highlightColor, ctx.codeBackgroundColor,
+                      theme.latexLightModeText, theme.latexDarkModeText]
+        let common = "\(ctx.baseFont.fontName)|\(ctx.baseFont.pointSize)|\(appearance.name.rawValue)|"
+            + "\(ObjectIdentifier(type(of: ctx.services.latex)))|"
+        let identity = common + colors.map { "\(ObjectIdentifier($0))" }.joined(separator: "|")
         themeKeyLock.lock()
         if let cached = themeKeyCache[identity] {
             themeKeyLock.unlock()
-            return cached
+            return cached.prefix
         }
         themeKeyLock.unlock()
 
-        // Every input measureTable reads must be in the key: fonts, all theme
-        // colors it draws with, and the latex renderer (by type — a NoOp and a
-        // real renderer must not share entries).
-        let prefix = [
-            ctx.baseFont.fontName,
-            "\(ctx.baseFont.pointSize)",
-            appearance.name.rawValue,
-            colorKey(theme.bodyText, under: appearance),
-            colorKey(theme.mutedText, under: appearance),
-            colorKey(theme.highlightColor, under: appearance),
-            colorKey(ctx.codeBackgroundColor, under: appearance),
-            colorKey(theme.latexLightModeText, under: appearance),
-            colorKey(theme.latexDarkModeText, under: appearance),
-            "\(ObjectIdentifier(type(of: ctx.services.latex)))",
-        ].joined(separator: "|")
-
+        let prefix = common + colors.map { colorKey($0, under: appearance) }.joined(separator: "|")
         themeKeyLock.lock()
-        if themeKeyCache.count > 32 { themeKeyCache.removeAll() }
-        themeKeyCache[identity] = prefix
+        if themeKeyCache.count >= 32 { themeKeyCache.removeAll() }
+        themeKeyCache[identity] = (prefix, colors)
         themeKeyLock.unlock()
         return prefix
     }
@@ -94,7 +77,11 @@ extension MarkdownStyler {
     private static let tableMetaCap = 8192
     private static let tableMetaLock = NSLock()
     private static var tableMetaCache: [SourceCacheKey: (parsed: ParsedTable?, hash: Int)] = [:]
-    private static var tableMetaOrder: [SourceCacheKey] = []
+    // 8,192 previous edits of one tall table would keep millions of old
+    // cell strings alive. Bound both the number and the estimated footprint.
+    private static let tableMetaBudget = 8 * 1024 * 1024
+    private static var tableMetaBytes = 0
+    private static var tableMetaOrder: [(key: SourceCacheKey, cost: Int)] = []
 
     static func tableMeta(for source: String) -> (parsed: ParsedTable?, hash: Int) {
         let key = SourceCacheKey(source)
@@ -107,13 +94,24 @@ extension MarkdownStyler {
 
         let computed = (parseTableSource(source), stableTableContentHash(for: source))
 
+        let rows = computed.0?.rows.count ?? 0
+        let columns = computed.0?.header.count ?? 0
+        let rowCost = 48 + columns * MemoryLayout<String>.stride
+        let cost = 192 + source.utf8.count * 3 + (rows + 1) * rowCost
+        guard cost <= tableMetaBudget else { return computed }
         tableMetaLock.lock()
         if tableMetaCache[key] == nil {
             tableMetaCache[key] = computed
-            tableMetaOrder.append(key)
-            if tableMetaOrder.count > tableMetaCap {
-                tableMetaCache[tableMetaOrder.removeFirst()] = nil
+            tableMetaOrder.append((key, cost))
+            tableMetaBytes += cost
+            var evicted = 0
+            while tableMetaBytes > tableMetaBudget || tableMetaOrder.count - evicted > tableMetaCap {
+                let old = tableMetaOrder[evicted]
+                tableMetaCache[old.key] = nil
+                tableMetaBytes -= old.cost
+                evicted += 1
             }
+            if evicted > 0 { tableMetaOrder.removeFirst(evicted) }
         }
         tableMetaLock.unlock()
         return computed
@@ -121,25 +119,24 @@ extension MarkdownStyler {
 
     // MARK: - Measured table layouts
 
-    /// Measured-layout cache.
-    ///
-    /// Entries hold cell strings and measurement arrays, not pixels: a full
-    /// SOP's worth costs a few hundred kilobytes where the bitmaps cost tens of
-    /// megabytes, so the byte cap is low and still never binds in practice.
-    /// `countLimit` must exceed a document's unique-table count or a full
-    /// restyle (load / theme / font change) re-measures every table; NSCache
-    /// still auto-evicts under memory pressure.
-    static let tableLayoutCache: NSCache<NSString, TableLayout> = {
-        let cache = NSCache<NSString, TableLayout>()
+    /// Store the width with the result, so a resize replaces its entry
+    /// instead of accumulating an extra dictionary of old source strings.
+    private final class CachedTableLayout {
+        let width: CGFloat
+        let layout: TableLayout
+
+        init(width: CGFloat, layout: TableLayout) {
+            self.width = width
+            self.layout = layout
+        }
+    }
+
+    private static let tableLayoutCache: NSCache<NSData, CachedTableLayout> = {
+        let cache = NSCache<NSData, CachedTableLayout>()
         cache.countLimit = 2048
         cache.totalCostLimit = 16 * 1024 * 1024
         return cache
     }()
-
-    /// Latest layout key per table identity, so a render at a new width evicts
-    /// the previous width's entry instead of leaving one per live-resize step.
-    /// Guarded by `themeKeyLock` (parallel test runs measure off the main thread).
-    private static var latestTableLayoutKeys: [NSString: NSString] = [:]
 
     /// True when a table's source can contain inline LaTeX, i.e. anything a
     /// `$…$` span could be parsed out of.
@@ -191,20 +188,14 @@ extension MarkdownStyler {
         ctx: StylingContext,
         availableWidth: CGFloat
     ) -> (layout: TableLayout, measured: Bool) {
-        let widthKey = Int(availableWidth.rounded())
-        let identity = layoutKeyPrefix(ctx: ctx, source: source) + "|" + source
-        let key = (identity + "|w\(widthKey)") as NSString
-        if let cached = tableLayoutCache.object(forKey: key) {
-            return (cached, false)
+        let prefix = layoutKeyPrefix(ctx: ctx, source: source)
+        // Cell input offsets depend on exact bytes, including composed accents.
+        let key = Data((prefix + "|" + source).utf8) as NSData
+        if let cached = tableLayoutCache.object(forKey: key), cached.width == availableWidth {
+            return (cached.layout, false)
         }
-        themeKeyLock.lock()
-        let previous = latestTableLayoutKeys[identity as NSString]
-        if latestTableLayoutKeys.count > 4096 { latestTableLayoutKeys.removeAll() }
-        latestTableLayoutKeys[identity as NSString] = key
-        themeKeyLock.unlock()
-        if let previous, previous != key {
-            tableLayoutCache.removeObject(forKey: previous)
-        }
+        let count = parsed.rows.count * parsed.header.count
+        let retainMeasurements = (128...32_768).contains(count) && key.length <= 1_048_576
         let layout = measureTable(
             parsed,
             baseFont: ctx.baseFont,
@@ -212,9 +203,11 @@ extension MarkdownStyler {
             codeBackgroundColor: ctx.codeBackgroundColor,
             latex: ctx.services.latex,
             availableWidth: availableWidth,
-            extensions: ctx.configuration.extensions
+            extensions: ctx.configuration.extensions,
+            reuseKey: retainMeasurements ? prefix as NSString : nil
         )
-        tableLayoutCache.setObject(layout, forKey: key, cost: layout.approximateByteCount)
+        let entry = CachedTableLayout(width: availableWidth, layout: layout)
+        tableLayoutCache.setObject(entry, forKey: key, cost: layout.approximateByteCount + key.length)
         return (layout, true)
     }
 
@@ -558,6 +551,35 @@ extension MarkdownStyler {
 
     // MARK: - Rendering
 
+    // Typesetting is pure in the raw cell and the layout style. Keep a small
+    // snapshot of the last large grid per style, never a chain of revisions.
+    // Tiny grids have little to amortize. A very large table still displays
+    // all content, but need not allocate an additional index for every cell.
+    // New height/word measurements affect only our local array of values.
+    private struct MeasuredCell {
+        let text: NSAttributedString
+        let natural: CGFloat
+        var minimum: CGFloat?
+        var wrapped: (width: CGFloat, height: CGFloat)?
+    }
+
+    private final class CellSnapshot {
+        let indices: [SourceCacheKey: Int]
+        let cells: [MeasuredCell]
+
+        init(indices: [SourceCacheKey: Int], cells: [MeasuredCell]) {
+            self.indices = indices
+            self.cells = cells
+        }
+    }
+
+    private static let cellSnapshots: NSCache<NSString, CellSnapshot> = {
+        let cache = NSCache<NSString, CellSnapshot>()
+        cache.countLimit = 4
+        cache.totalCostLimit = 8 * 1024 * 1024
+        return cache
+    }()
+
     /// Measures a parsed table at `availableWidth`: per-column widths, per-row
     /// heights and one formatted `NSAttributedString` per cell.
     ///
@@ -572,7 +594,8 @@ extension MarkdownStyler {
         codeBackgroundColor: NSColor,
         latex: any LatexRenderer,
         availableWidth: CGFloat,
-        extensions: [any MarkdownExtension] = []
+        extensions: [any MarkdownExtension] = [],
+        reuseKey: NSString? = nil
     ) -> TableLayout {
         let columnCount = table.alignments.count
         let cellHPadding = TableLayout.cellHPadding
@@ -587,9 +610,6 @@ extension MarkdownStyler {
             formatCell(string, baseFont: baseFont, header: header, theme: theme,
                        codeBackgroundColor: codeBackgroundColor, latex: latex, grammar: grammar)
         }
-        let headerCells = table.header.map { formatted($0, header: true) }
-        let bodyCells = table.rows.map { $0.map { formatted($0, header: false) } }
-
         // CSS automatic table layout (W3C 17.5.2.2), which is what browser-based
         // editors like Obsidian get for free: each column has a MAXIMUM width
         // (content on one line) and a MINIMUM width (MCW — content may wrap but
@@ -627,18 +647,38 @@ extension MarkdownStyler {
                 options: [.usesLineFragmentOrigin]
             ).width)
         }
-        func columnMaxima(_ measure: (NSAttributedString) -> CGFloat) -> [CGFloat] {
+        // Headers have a different font. Only body cells share measurements.
+        let prior = reuseKey.flatMap { cellSnapshots.object(forKey: $0) }
+        var indices: [SourceCacheKey: Int] = [:]
+        var cells: [MeasuredCell] = []
+        func index(_ raw: String, header: Bool) -> Int {
+            let key = header || reuseKey == nil ? nil : SourceCacheKey(raw)
+            if let key, let known = indices[key] { return known }
+            let next = cells.count
+            if let key { indices[key] = next }
+            if let key, let prior, let old = prior.indices[key] {
+                cells.append(prior.cells[old])
+            } else {
+                let text = formatted(raw, header: header)
+                cells.append(MeasuredCell(text: text, natural: naturalWidth(text)))
+            }
+            return next
+        }
+        let headerIndices = table.header.map { index($0, header: true) }
+        let bodyIndices = table.rows.map { $0.map { index($0, header: false) } }
+
+        func columnMaxima(_ measure: (inout MeasuredCell) -> CGFloat) -> [CGFloat] {
             var widths = [CGFloat](repeating: minColumnContentWidth, count: columnCount)
-            func visit(_ row: [NSAttributedString]) {
-                for (i, cell) in row.enumerated() where i < columnCount {
-                    widths[i] = max(widths[i], measure(cell))
+            func visit(_ row: [Int]) {
+                for (i, index) in row.enumerated() where i < columnCount {
+                    widths[i] = max(widths[i], measure(&cells[index]))
                 }
             }
-            visit(headerCells)
-            for row in bodyCells { visit(row) }
+            visit(headerIndices)
+            for row in bodyIndices { visit(row) }
             return widths
         }
-        let maxWidths = columnMaxima(naturalWidth)
+        let maxWidths = columnMaxima { $0.natural }
 
         // Distribute the available width:
         // - everything fits on one line → natural (maximum) widths;
@@ -655,7 +695,12 @@ extension MarkdownStyler {
         var columnWidths = maxWidths
         if contentAvailable > 0, sumMax > contentAvailable {
             // Only a table that wraps needs a second pass over every word.
-            let minWidths = columnMaxima(widestUnbreakableSegment)
+            let minWidths = columnMaxima { cell in
+                if let min = cell.minimum { return min }
+                let min = widestUnbreakableSegment(cell.text)
+                cell.minimum = min
+                return min
+            }
             let sumMin = minWidths.reduce(0, +)
             if sumMin >= contentAvailable {
                 columnWidths = minWidths
@@ -669,19 +714,23 @@ extension MarkdownStyler {
         }
 
         // Per-row heights: each row is as tall as its tallest (wrapped) cell.
-        func cellHeight(_ cell: NSAttributedString, col: Int) -> CGFloat {
-            let bounds = cell.boundingRect(
-                with: NSSize(width: columnWidths[col], height: .greatestFiniteMagnitude),
+        func cellHeight(_ index: Int, col: Int) -> CGFloat {
+            let width = columnWidths[col]
+            if let old = cells[index].wrapped, old.width == width { return old.height }
+            let bounds = cells[index].text.boundingRect(
+                with: NSSize(width: width, height: .greatestFiniteMagnitude),
                 options: [.usesLineFragmentOrigin]
             )
-            return ceil(bounds.height)
+            let height = ceil(bounds.height)
+            cells[index].wrapped = (width, height)
+            return height
         }
         let rowCount = 1 + table.rows.count // header + body rows
         var rowContentHeights = [CGFloat](repeating: baseLineHeight, count: rowCount)
-        for (i, cell) in headerCells.enumerated() where i < columnCount {
+        for (i, cell) in headerIndices.enumerated() where i < columnCount {
             rowContentHeights[0] = max(rowContentHeights[0], cellHeight(cell, col: i))
         }
-        for (rowIdx, row) in bodyCells.enumerated() {
+        for (rowIdx, row) in bodyIndices.enumerated() {
             for (i, cell) in row.enumerated() where i < columnCount {
                 rowContentHeights[rowIdx + 1] = max(rowContentHeights[rowIdx + 1], cellHeight(cell, col: i))
             }
@@ -707,18 +756,26 @@ extension MarkdownStyler {
             rowTop[i + 1] = rowTop[i] + rowContentHeights[i] + 2 * cellVPadding + borderWidth
         }
 
-        return TableLayout(
+        let layout = TableLayout(
             columnWidths: columnWidths,
             rowContentHeights: rowContentHeights,
             columnLeft: columnLeft,
             rowTop: rowTop,
             size: size,
             alignments: table.alignments,
-            headerCells: headerCells,
-            bodyCells: bodyCells,
+            headerCells: headerIndices.map { cells[$0].text },
+            bodyCells: bodyIndices.map { $0.map { cells[$0].text } },
             usesNaturalWidths: columnWidths == maxWidths,
             mutedText: theme.mutedText
         )
+        if let reuseKey {
+            let cost = layout.approximateByteCount + cells.count * 128
+            if cost <= cellSnapshots.totalCostLimit {
+                let snapshot = CellSnapshot(indices: indices, cells: cells)
+                cellSnapshots.setObject(snapshot, forKey: reuseKey, cost: cost)
+            }
+        }
+        return layout
     }
 
     // MARK: - Scrollable table helpers

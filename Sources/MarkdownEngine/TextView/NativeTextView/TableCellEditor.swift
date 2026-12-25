@@ -356,8 +356,10 @@ extension NativeTextView {
         // Keep the document caret outside the table; only the cell field owns input here.
         setSelectedRange(NSRange(location: min(NSMaxRange(newRange), storage.length), length: 0))
         didChangeText()
-        coordinator.restyleParagraphs([newRange], in: self)
-        ensureLayout(forCharacterRange: newRange)
+        // A nonempty replacement intersects the table and textDidChange
+        // already restyled its anchor. Deletion has an empty intersection.
+        if replacement.isEmpty { coordinator.restyleParagraphs([newRange], in: self) }
+        ensureLayout(forCharacterRange: NSRange(location: newRange.location, length: 1))
         guard var table = renderedTable(at: newRange.location) else { return false }
         if let id = table.sourceID {
             tableHorizontalScrollOffsets[id] = oldOffset

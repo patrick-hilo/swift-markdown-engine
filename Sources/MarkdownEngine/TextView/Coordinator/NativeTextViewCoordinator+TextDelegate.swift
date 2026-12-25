@@ -370,7 +370,7 @@ extension NativeTextViewCoordinator {
             return out
         }
         effectiveParagraphCandidates.append(contentsOf: latexParagraphs)
-        // A table renders as ONE image anchored on the block's FIRST paragraph.
+        // The entire rendered grid is anchored on the first paragraph.
         // When an edit touches any of its rows (typing in a row, or a paste
         // that merges into an existing table), the styler re-emits the anchor
         // against the FULL block — restyling only the edited rows would clip
@@ -451,7 +451,14 @@ extension NativeTextViewCoordinator {
         PerfTrace.measure("overscroll") {
             if let bottomTextView = tv as? NativeTextView,
                let scrollView = tv.enclosingScrollView {
-                bottomTextView.ensureLayout(forCharacterRange: editedRange)
+                // Rendering a cell or moving rows needs the grid's anchor.
+                // Keep the normal range for source mode and edits spanning blocks.
+                if configuration.editsTableCells, editedTableParagraphs.count == 1,
+                   let table = editedTableParagraphs.first, NSIntersectionRange(table, editedRange) == editedRange {
+                    bottomTextView.ensureLayout(forCharacterRange: NSRange(location: table.location, length: 1))
+                } else {
+                    bottomTextView.ensureLayout(forCharacterRange: editedRange)
+                }
                 bottomTextView.recalcOverscroll(for: scrollView, debugTag: "textDidChange")
                 (scrollView as? ClampedScrollView)?.clampToInsets()
             }

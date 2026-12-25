@@ -127,7 +127,10 @@ struct TextStylingService {
             // the head here rehydrates thousands of offscreen fragments on
             // the first edit after a jump. Scrolling, staged opens, wide
             // replacements and structural edits keep the full anchor walk.
+            // A table's visible grid belongs to one anchor. Laying out
+            // each collapsed row cannot improve the visible measurement.
             if localEdit, !native.contentHeightIsEstimated,
+               !styledRanges.contains(where: { (($0.1[.tableLayout] as? TableLayout)?.rowCount ?? 0) > 64 }),
                let range = localLayoutRange(paragraphs) {
                 native.layOutFragments(from: range.location, to: NSMaxRange(range))
             } else {

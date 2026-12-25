@@ -23,7 +23,9 @@ extension NativeTextViewCoordinator {
             // Indexed pairs come from the parse's single classification pass —
             // no per-call full-token filter.
             cachedCodeBlockTokens = parsed.codeBlockTokensWithIndices
-        } else if cachedCodeBlockTokens.isEmpty {
+        }
+        if cachedCodeBlockTokens.isEmpty {
+            lastCodeSelKey = nil
             onCodeBlockSelectionChange?([])
             return
         }

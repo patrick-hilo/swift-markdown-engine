@@ -439,15 +439,20 @@ extension MarkdownStyler {
         let contentEnd = NSMaxRange(token.contentRange)
         let anchorLocation = min(token.contentRange.location + leadingWhitespaceUnits, contentEnd - 1)
 
-        var paragraphAttributes: [StyledRange] = []
-        ctx.nsText.enumerateSubstrings(in: paraRange, options: .byParagraphs) { _, _, enclosingRange, _ in
-            if NSLocationInRange(anchorLocation, enclosingRange) {
-                paragraphAttributes.append((enclosingRange, [.paragraphStyle: para]))
-            } else {
-                paragraphAttributes.append((enclosingRange, [.paragraphStyle: collapsedPara]))
-            }
+        // The entire collapsed tail uses one style. Installing it once keeps
+        // TextKit from invalidating the same table separately for every row.
+        let line = NSIntersectionRange(
+            ctx.nsText.paragraphRange(for: NSRange(location: anchorLocation, length: 0)), paraRange
+        )
+        if line.location > paraRange.location {
+            let before = NSRange(location: paraRange.location, length: line.location - paraRange.location)
+            attrs.append((before, [.paragraphStyle: collapsedPara]))
         }
-        attrs.append(contentsOf: paragraphAttributes)
+        attrs.append((line, [.paragraphStyle: para]))
+        if NSMaxRange(line) < NSMaxRange(paraRange) {
+            let after = NSRange(location: NSMaxRange(line), length: NSMaxRange(paraRange) - NSMaxRange(line))
+            attrs.append((after, [.paragraphStyle: collapsedPara]))
+        }
 
         if leadingWhitespaceUnits > 0 {
             let leadingRange = NSRange(location: token.contentRange.location, length: leadingWhitespaceUnits)

@@ -434,6 +434,16 @@ extension NativeTextViewCoordinator {
     /// three times per keystroke on identical inputs (pre-edit ask,
     /// selection change, textDidChange).
     func activeTokenIndices(parsed: ParsedDocument, selection: NSRange, in text: NSString, suppressed: Bool) -> Set<Int> {
+        // A cell has its own Markdown editor. Activating every nested token
+        // for the document caret would restyle the entire grid on each edit.
+        if configuration.editsTableCells, selection.length == 0, selection.location <= text.length {
+            let at = selection.location
+            let nearby = MarkdownStyler.scopedSlice(parsed.classified.table, lo: max(0, at - 1), hi: at + 1)
+            if nearby.contains(where: {
+                NSLocationInRange(at, $0.1.range) ||
+                    (at == text.length && at == NSMaxRange($0.1.range) && at > 0 && text.character(at: at - 1) != 10)
+            }) { return [] }
+        }
         if let memo = activeTokenMemo, memo.version == parsed.version,
            memo.selection == selection, memo.suppressed == suppressed {
             return memo.result
