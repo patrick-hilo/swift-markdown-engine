@@ -398,15 +398,21 @@ enum BlockParser {
 
     // MARK: - Line classification
 
+    /// Inspect only the start for the common case of prose. Repeatedly
+    /// trimming and counting a whole Unicode line dominated the block pass.
+    private static func firstContent(_ line: String) -> Unicode.Scalar? {
+        line.unicodeScalars.first { !CharacterSet.whitespacesAndNewlines.contains($0) }
+    }
+
     private static func isBlank(_ line: String) -> Bool {
-        line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        firstContent(line) == nil
     }
 
     /// `^\s*(-{3,}|\*{3,}|_{3,})\s*$` — a solid run of 3+ of one of `- * _`.
     private static func isThematicBreak(_ line: String) -> Bool {
+        guard let marker = firstContent(line), marker == "-" || marker == "*" || marker == "_" else { return false }
         let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard t.count >= 3, let first = t.first,
-              first == "-" || first == "*" || first == "_" else { return false }
+        guard let first = t.first, first == "-" || first == "*" || first == "_", t.count >= 3 else { return false }
         return t.allSatisfy { $0 == first }
     }
 
@@ -450,14 +456,16 @@ enum BlockParser {
 
     /// A GFM table row: `^[ \t]*\|.+\|[ \t]*$` — outer pipes, content between.
     private static func isTableRow(_ line: String) -> Bool {
+        guard firstContent(line) == "|" else { return false }
         let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.count >= 3 && t.hasPrefix("|") && t.hasSuffix("|")
+        return t.hasPrefix("|") && t.hasSuffix("|") && t.count >= 3
     }
 
     /// A GFM table separator: `^[ \t]*\|[- \t:|]+\|[ \t]*$` — only `- : |` + ws inside.
     private static func isTableSeparator(_ line: String) -> Bool {
+        guard firstContent(line) == "|" else { return false }
         let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard t.count >= 3, t.hasPrefix("|"), t.hasSuffix("|") else { return false }
+        guard t.hasPrefix("|"), t.hasSuffix("|"), t.count >= 3 else { return false }
         let middle = t.dropFirst().dropLast()
         return !middle.isEmpty && middle.allSatisfy {
             $0 == "-" || $0 == ":" || $0 == "|" || $0 == " " || $0 == "\t"
@@ -466,7 +474,7 @@ enum BlockParser {
 
     /// A block-LaTeX opener: a line whose content starts with `$$`.
     private static func isBlockLatexOpen(_ line: String) -> Bool {
-        line.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("$$")
+        firstContent(line) == "$" && line.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("$$")
     }
 
     private static func union(_ ranges: ArraySlice<NSRange>) -> NSRange {

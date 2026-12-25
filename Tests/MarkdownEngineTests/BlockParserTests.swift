@@ -30,6 +30,23 @@ struct BlockParserTests {
         #expect(cursor == total, "blocks do not cover the whole string")
     }
 
+    @Test("The prefix check uses the same whitespace and grapheme rules as the full line")
+    func significantPrefix() {
+        let cases: [(String, [BlockKind])] = [
+            ("\u{00a0}\t\u{3000}\r\n", [.blank]),
+            ("\u{00a0}---\u{2009}\r\n", [.thematicBreak]),
+            ("-\u{0301}--\n", [.paragraph]),
+            ("\u{2002}$$x^2$$\n", [.blockLatex]),
+            ("\t| A | B |\n\u{3000}|---|---|\n| 2 | 3 |\n", [.table]),
+            ("😃 | 2 | 3 |\n|---|---|\n", [.paragraph]),
+            ("日 ä e\u{301} \u{2000}\n\nX\n\n---", [.paragraph, .blank, .paragraph, .blank, .thematicBreak])
+        ]
+        for (text, kinds) in cases {
+            #expect(BlockParser.computeBlocks(text).map(\.kind) == kinds)
+            assertTiles(text)
+        }
+    }
+
     @Test("single line is one paragraph")
     func singleParagraph() {
         #expect(BlockParser.parse("hello world") == [b(.paragraph, 0, 11)])
