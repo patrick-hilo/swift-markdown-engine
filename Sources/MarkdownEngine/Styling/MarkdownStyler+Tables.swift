@@ -93,12 +93,13 @@ extension MarkdownStyler {
     /// every table re-parses+re-hashes every keystroke.
     private static let tableMetaCap = 8192
     private static let tableMetaLock = NSLock()
-    private static var tableMetaCache: [String: (parsed: ParsedTable?, hash: Int)] = [:]
-    private static var tableMetaOrder: [String] = []
+    private static var tableMetaCache: [SourceCacheKey: (parsed: ParsedTable?, hash: Int)] = [:]
+    private static var tableMetaOrder: [SourceCacheKey] = []
 
     static func tableMeta(for source: String) -> (parsed: ParsedTable?, hash: Int) {
+        let key = SourceCacheKey(source)
         tableMetaLock.lock()
-        if let cached = tableMetaCache[source] {
+        if let cached = tableMetaCache[key] {
             tableMetaLock.unlock()
             return cached
         }
@@ -107,9 +108,9 @@ extension MarkdownStyler {
         let computed = (parseTableSource(source), stableTableContentHash(for: source))
 
         tableMetaLock.lock()
-        if tableMetaCache[source] == nil {
-            tableMetaCache[source] = computed
-            tableMetaOrder.append(source)
+        if tableMetaCache[key] == nil {
+            tableMetaCache[key] = computed
+            tableMetaOrder.append(key)
             if tableMetaOrder.count > tableMetaCap {
                 tableMetaCache[tableMetaOrder.removeFirst()] = nil
             }
@@ -138,7 +139,7 @@ extension MarkdownStyler {
     /// Latest layout key per table identity, so a render at a new width evicts
     /// the previous width's entry instead of leaving one per live-resize step.
     /// Guarded by `themeKeyLock` (parallel test runs measure off the main thread).
-    private static var latestTableLayoutKeys: [String: NSString] = [:]
+    private static var latestTableLayoutKeys: [NSString: NSString] = [:]
 
     /// True when a table's source can contain inline LaTeX, i.e. anything a
     /// `$…$` span could be parsed out of.
@@ -197,9 +198,9 @@ extension MarkdownStyler {
             return (cached, false)
         }
         themeKeyLock.lock()
-        let previous = latestTableLayoutKeys[identity]
+        let previous = latestTableLayoutKeys[identity as NSString]
         if latestTableLayoutKeys.count > 4096 { latestTableLayoutKeys.removeAll() }
-        latestTableLayoutKeys[identity] = key
+        latestTableLayoutKeys[identity as NSString] = key
         themeKeyLock.unlock()
         if let previous, previous != key {
             tableLayoutCache.removeObject(forKey: previous)

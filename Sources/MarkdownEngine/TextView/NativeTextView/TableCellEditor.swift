@@ -278,11 +278,11 @@ extension NativeTextView {
     func publishTableCell(_ field: TableCellEditor, text: String) -> Bool {
         guard tableCellEditor === field, NSMaxRange(field.cell.tableRange) <= (string as NSString).length else { return false }
         let current = (string as NSString).substring(with: field.cell.tableRange)
-        guard current == field.lastTable else { return false }
-        guard text != field.lastInput else { return true }
+        guard NativeTextViewCoordinator.sameSource(current, field.lastTable) else { return false }
+        guard !NativeTextViewCoordinator.sameSource(text, field.lastInput) else { return true }
         let replacement = field.source.replacement(for: text)
         let range = field.replacementRange
-        if (string as NSString).substring(with: range) != replacement {
+        if !NativeTextViewCoordinator.sameSource((string as NSString).substring(with: range), replacement) {
             guard replaceTableCellSource(field, range: range, replacement: replacement) else { return false }
         }
         field.lastInput = text
@@ -294,8 +294,8 @@ extension NativeTextView {
     func restoreTableCell(_ field: TableCellEditor) -> Bool {
         if field.hasMarkedText() { field.unmarkText() }
         guard tableCellEditor === field, NSMaxRange(field.cell.tableRange) <= (string as NSString).length,
-              (string as NSString).substring(with: field.cell.tableRange) == field.lastTable else { return false }
-        if field.lastTable == field.initialTable { return true }
+              NativeTextViewCoordinator.sameSource((string as NSString).substring(with: field.cell.tableRange), field.lastTable) else { return false }
+        if NativeTextViewCoordinator.sameSource(field.lastTable, field.initialTable) { return true }
         return replaceTableCellSource(field, range: field.cell.tableRange, replacement: field.initialTable)
     }
 

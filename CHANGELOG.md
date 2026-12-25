@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Keep table cells open and Escape reversible when the same letters are entered with a different Unicode composition. Cache offsets by exact source.
+
 - Verify undo against unchanged ranges directly, preserving exact Unicode spelling on both sides of the edit.
 
 - Skip redundant source reconstruction on undo in documents without wiki links, including decomposed Unicode.

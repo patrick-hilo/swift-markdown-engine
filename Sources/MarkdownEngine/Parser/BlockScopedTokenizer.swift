@@ -16,8 +16,8 @@ extension MarkdownTokenizer {
 
     /// Per-block memo (substring → block-relative tokens): only the edited block re-parses, O(change). FIFO-capped, locked.
     private static let blockTokenLock = NSLock()
-    private static var blockTokenCache: [String: [MarkdownToken]] = [:]
-    private static var blockTokenOrder: [String] = []
+    private static var blockTokenCache: [SourceCacheKey: [MarkdownToken]] = [:]
+    private static var blockTokenOrder: [SourceCacheKey] = []
     private static let blockTokenCacheCap = 4096
 
     // Document-level token memo: re-tokenize only the touched blocks; the rest shift by the delta.
@@ -176,7 +176,7 @@ extension MarkdownTokenizer {
     /// the token logic. The key carries the registry fingerprint — the same text
     /// tokenizes differently under a different extension set.
     static func cachedBlockTokens(kind: BlockKind, sub: String, registry: ExtensionRegistry = .empty) -> [MarkdownToken] {
-        let key = "\(kind)|\(registry.footnoteExcludedRanges)|" + registry.fingerprint + "\u{1F}" + sub
+        let key = SourceCacheKey("\(kind)|\(registry.footnoteExcludedRanges)|" + registry.fingerprint + "\u{1F}" + sub)
         blockTokenLock.lock()
         if let cached = blockTokenCache[key] {
             blockTokenLock.unlock()

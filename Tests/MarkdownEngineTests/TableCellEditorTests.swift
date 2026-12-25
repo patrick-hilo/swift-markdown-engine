@@ -151,6 +151,35 @@ struct TableCellEditorTests {
         #expect(!h.view.beginTableCellEditingForSelection())
     }
 
+    @Test func composingTheSameLettersDifferentlyUpdatesTheSourceAndCancelRestoresIt() throws {
+        for (old, new) in [("Café", "Cafe\u{301}"), ("e\u{301}\u{327}", "e\u{327}\u{301}")] {
+            let source = "Intro.\n\n| A | B |\n|---|---|\n| \(old) | other |\n\nTail."
+            let changed = "Intro.\n\n| A | B |\n|---|---|\n| \(new) | other |\n\nTail."
+            let h = try Harness(source)
+            defer { h.close() }
+            let field = try h.begin()
+            field.insertText(new, replacementRange: NSRange(location: 0, length: (field.string as NSString).length))
+            #expect(h.view.tableCellEditor === field)
+            #expect(field.string.utf8.elementsEqual(new.utf8))
+            #expect(h.view.string.utf8.elementsEqual(changed.utf8))
+            #expect(h.coordinator.lastComputedStorage.utf8.elementsEqual(changed.utf8))
+            #expect(field.textView(field, doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+            #expect(h.view.string.utf8.elementsEqual(source.utf8))
+            #expect(h.coordinator.lastComputedStorage.utf8.elementsEqual(source.utf8))
+        }
+    }
+
+    @Test func cachedTableTextAndTokenRangesFollowTheActualSource() throws {
+        for value in ["Café", "Cafe\u{301}", "e\u{301}\u{327}", "e\u{327}\u{301}"] {
+            let table = "| Name | Number |\n|---|---|\n| \(value) | 2 |"
+            let parsed = try #require(MarkdownStyler.tableMeta(for: table).parsed)
+            #expect(parsed.rows[0][0].utf8.elementsEqual(value.utf8))
+            let tokens = MarkdownTokenizer.cachedBlockTokens(kind: .table, sub: table)
+            let token = try #require(tokens.first { $0.kind == .table })
+            #expect(token.range == NSRange(location: 0, length: table.utf16.count))
+        }
+    }
+
     @Test func typingPublishesOnlyTheCellAndKeepsTableRendered() throws {
         let h = try Harness()
         defer { h.close() }
