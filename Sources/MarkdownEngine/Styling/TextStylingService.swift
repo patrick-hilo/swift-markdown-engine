@@ -58,6 +58,7 @@ struct TextStylingService {
         precomputedTokens: [MarkdownToken]? = nil,
         classified: MarkdownStyler.ClassifiedStyleTokens? = nil,
         precomputedBlocks: [Block]? = nil,
+        localEdit: Bool = false,
         configuration: MarkdownEditorConfiguration = .default
     ) {
         let paragraphs = normalize(paragraphCandidates)
@@ -119,12 +120,28 @@ struct TextStylingService {
         )
         textView.textStorage?.endEditing()
         let attrMs = Double(DispatchTime.now().uptimeNanoseconds - attrT0) / 1_000_000
-        // No ensureLayout here:
         let evlT0 = DispatchTime.now().uptimeNanoseconds
         textView.setNeedsDisplay(textView.visibleRect)
-        (textView as? NativeTextView)?.ensureVisibleLayout()
+        if let native = textView as? NativeTextView {
+            // Only the edited paragraphs have new attributes. Walking from
+            // the head here rehydrates thousands of offscreen fragments on
+            // the first edit after a jump. Scrolling, staged opens, wide
+            // replacements and structural edits keep the full anchor walk.
+            if localEdit, !native.contentHeightIsEstimated,
+               let range = localLayoutRange(paragraphs) {
+                native.layOutFragments(from: range.location, to: NSMaxRange(range))
+            } else {
+                native.ensureVisibleLayout()
+            }
+        }
         let evlMs = Double(DispatchTime.now().uptimeNanoseconds - evlT0) / 1_000_000
         PerfTrace.note { "  restyle split: styleAttrs=\(String(format: "%.2f", styleMs))ms spell=\(String(format: "%.2f", spellMs))ms attrApply(paras=\(paragraphs.count))=\(String(format: "%.2f", attrMs))ms ensureVisLayout=\(String(format: "%.2f", evlMs))ms" }
+    }
+
+    static func localLayoutRange(_ paragraphs: [NSRange]) -> NSRange? {
+        guard var range = paragraphs.first else { return nil }
+        for paragraph in paragraphs.dropFirst() { range = NSUnionRange(range, paragraph) }
+        return range.length < 12_000 ? range : nil
     }
 
     /// Lays the base attributes down per paragraph and paints the styled ranges over

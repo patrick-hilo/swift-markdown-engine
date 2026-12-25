@@ -304,7 +304,8 @@ extension NativeTextViewCoordinator {
         let extFenceStructureChanged = pendingExtFenceTouched
             || editWindowTouchesExtensionFence(in: fullText, around: safeEditedRange)
         pendingExtFenceTouched = false
-        if codeBlockStructureChanged || extFenceStructureChanged || parseState.footnoteContextChanged {
+        let needsFullRestyle = codeBlockStructureChanged || extFenceStructureChanged || parseState.footnoteContextChanged
+        if needsFullRestyle {
             effectiveParagraphCandidates = [NSRange(location: 0, length: fullText.length)]
         }
         // Chunks a staged open still has to style move with this edit.
@@ -314,7 +315,7 @@ extension NativeTextViewCoordinator {
             trusted: singleTrackedEdit,
             blocks: parsed.blocks,
             length: fullLength,
-            wholeDocumentRestyled: codeBlockStructureChanged || extFenceStructureChanged || parseState.footnoteContextChanged
+            wholeDocumentRestyled: needsFullRestyle
         )
         // Restyle only latex/imageEmbed paragraphs the EDIT touches (mirrors the
         // table loop below); the caret entering/leaving a formula, which flips
@@ -401,7 +402,11 @@ extension NativeTextViewCoordinator {
             }
         }
 
-        PerfTrace.measure("restyle") { restyleTextView(tv, paragraphCandidates: effectiveParagraphCandidates, tokens: tokens, classified: parsed.classified, blocks: parsed.blocks) }
+        PerfTrace.measure("restyle") {
+            restyleTextView(tv, paragraphCandidates: effectiveParagraphCandidates, tokens: tokens,
+                            classified: parsed.classified, blocks: parsed.blocks,
+                            localEdit: singleTrackedEdit && !wtActive && !needsFullRestyle)
+        }
         PerfTrace.measure("codeSel") { updateCodeBlockSelection(textView: tv, parsed: parsed) }
         if wtActive {
             previousActiveTokenIndices = activeTokenIndices
