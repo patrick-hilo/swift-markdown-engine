@@ -7,6 +7,7 @@ struct TableSourceRow {
     private let origin: Int
     private let spans: [NSRange]
     private let hasClosingPipe: Bool
+    var columnCount: Int { spans.count }
 
     init(_ raw: String, offset: Int = 0) {
         let trimmed = raw.trimmingCharacters(in: .whitespaces)

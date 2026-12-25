@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Expose the cell text encoder and row scanner for host commands that replace rendered table matches.
+
 - Pass the parsed footnote exclusions to the styler. Shift the ranges for local word edits and rescan when syntax could change.
 
 - Reuse the restored text storage when a host republishes an already completed native undo of one plain paragraph. Mixed formatting and structural edits keep the rebuild path.
