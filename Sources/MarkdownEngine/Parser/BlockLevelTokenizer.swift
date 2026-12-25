@@ -16,7 +16,6 @@ import Foundation
 
 enum BlockLevelTokenizer {
 
-    private static let backtick: unichar = 0x60
     private static let dollar: unichar = 0x24
     private static let hash: unichar = 0x23
     private static let pipe: unichar = 0x7C
@@ -147,27 +146,14 @@ enum BlockLevelTokenizer {
         let len = s.length
         guard len >= 3 else { return [] }
         let afterOpenLine = line(in: s, from: 0).nextStart
-        var lineStart = afterOpenLine
-        var closingStart = -1
-        while lineStart < len {
-            if lineStart + 3 <= len,
-               s.character(at: lineStart) == backtick,
-               s.character(at: lineStart + 1) == backtick,
-               s.character(at: lineStart + 2) == backtick {
-                closingStart = lineStart
-                break
-            }
-            let next = line(in: s, from: lineStart).nextStart
-            if next <= lineStart { break }
-            lineStart = next
-        }
-        guard closingStart >= 0 else { return [] }   // no closing fence → legacy didn't match
+        let last = s.lineRange(for: NSRange(location: len - 1, length: 0))
+        guard last.location >= afterOpenLine, let closing = CodeFence(s.substring(with: last)) else { return [] }
         return [MarkdownToken(
             kind: .codeBlock,
-            range: NSRange(location: 0, length: closingStart + 3),
-            contentRange: NSRange(location: afterOpenLine, length: closingStart - afterOpenLine),
+            range: NSRange(location: 0, length: last.location + closing.width),
+            contentRange: NSRange(location: afterOpenLine, length: last.location - afterOpenLine),
             markerRanges: [NSRange(location: 0, length: afterOpenLine),
-                           NSRange(location: closingStart, length: 3)])]
+                           NSRange(location: last.location, length: closing.width)])]
     }
 
     // MARK: - Table  (legacy header `|…|` + separator `|-…-|` + data rows)

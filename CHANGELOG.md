@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Recognize matching backtick and tilde code fences including longer delimiters. Opt in to formatted single-paragraph HTML and simple RTF paste while keeping code and raw source literal.
+
 - Show local inline and linked Markdown images at line height. Let providers supply thumbnails and reveal image source at the caret.
 
 - Limit layout after a tracked local edit to the affected paragraphs. Preserve the full anchor walk while scrolling and for structural changes.

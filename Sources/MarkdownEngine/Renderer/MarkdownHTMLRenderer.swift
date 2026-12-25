@@ -225,27 +225,15 @@ public enum MarkdownHTMLRenderer {
         var lines = raw.components(separatedBy: "\n")
         if lines.last == "" { lines.removeLast() }   // drop trailing-newline artifact
 
-        let language = fenceLanguage(lines.first ?? "")
+        let language = CodeFence(lines.first ?? "")?.info
         var body = Array(lines.dropFirst())
-        if let last = body.last, isFenceLine(last) { body.removeLast() }
+        if !body.isEmpty { body.removeLast() } // The block parser paired the closing line.
 
         let escaped = escape(body.joined(separator: "\n"))
         if let language, !language.isEmpty {
             return "<pre><code class=\"language-\(escape(language))\">\(escaped)</code></pre>"
         }
         return "<pre><code>\(escaped)</code></pre>"
-    }
-
-    /// The parser only produces column-0 backtick fences (BlockParser.isFence),
-    /// so match that contract when stripping the closing fence line.
-    private static func isFenceLine(_ line: String) -> Bool {
-        line.hasPrefix("```")
-    }
-
-    /// Language info-string from an opening fence line (chars after the backticks).
-    private static func fenceLanguage(_ line: String) -> String? {
-        let lang = line.drop { $0 == "`" }.trimmingCharacters(in: .whitespaces)
-        return lang.isEmpty ? nil : lang
     }
 
     private static func renderTable(range: NSRange, ns: NSString) -> String {

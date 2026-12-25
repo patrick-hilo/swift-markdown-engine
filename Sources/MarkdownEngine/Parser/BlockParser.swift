@@ -151,7 +151,8 @@ enum BlockParser {
         while i < end {
             if buf[i] == 0x24 {                                          // $
                 if i + 1 < end, buf[i + 1] == 0x24 { return true }       // $$
-            } else if buf[i] == 0x60, i + 2 < end, buf[i + 1] == 0x60, buf[i + 2] == 0x60 {
+            } else if buf[i] == 0x60 || buf[i] == 0x7E, i + 2 < end,
+                      buf[i + 1] == buf[i], buf[i + 2] == buf[i] {
                 return true                                              // ```
             }
             // Extension fences pair with a distant partner exactly like ``` —
@@ -274,13 +275,15 @@ enum BlockParser {
 
         func lineText(_ i: Int) -> String { nsText.substring(with: lines[i]) }
 
-        /// Line index of the fence closing a code block opened at `start`; nil when unclosed.
-        func fenceCloseIndex(from start: Int) -> Int? {
-            var scan = start + 1
-            while scan < lines.count {
-                if isFence(lineText(scan)) { return scan }
-                scan += 1
+        // Once a run has no closer, a later run of at least the same
+        // length cannot have one either. Avoid rescanning malformed input.
+        var unmatched: [UInt8: Int] = [:]
+        func fenceCloseIndex(from start: Int, opening: CodeFence) -> Int? {
+            guard opening.count < unmatched[opening.marker, default: Int.max] else { return nil }
+            for scan in (start + 1)..<lines.count {
+                if let fence = CodeFence(lineText(scan)), fence.closes(opening) { return scan }
             }
+            unmatched[opening.marker] = opening.count
             return nil
         }
 
@@ -305,7 +308,7 @@ enum BlockParser {
                 blocks.append(Block(kind: .blank, range: union(lines[i...end])))
                 i = end + 1
 
-            } else if isFence(line), let end = fenceCloseIndex(from: i) {
+            } else if let opening = CodeFence(line), let end = fenceCloseIndex(from: i, opening: opening) {
                 blocks.append(Block(kind: .fencedCode, range: union(lines[i...end])))
                 i = end + 1
 
@@ -366,7 +369,7 @@ enum BlockParser {
                     // A table (row + separator), a CLOSED code fence, a
                     // block-LaTeX run, or an extension fence interrupts it —
                     // an unclosed opener stays part of the paragraph.
-                    if isFence(next), fenceCloseIndex(from: end + 1) != nil { break }
+                    if let opening = CodeFence(next), fenceCloseIndex(from: end + 1, opening: opening) != nil { break }
                     if isTableRow(next), end + 2 < lines.count, isTableSeparator(lineText(end + 2)) { break }
                     if isBlockLatexOpen(next), blockLatexCloseIndex(from: end + 1) != nil { break }
                     if registry.blockEntry(opening: next) != nil { break }
@@ -383,11 +386,6 @@ enum BlockParser {
 
     private static func isBlank(_ line: String) -> Bool {
         line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    /// An opening or closing fence line: starts with three backticks.
-    private static func isFence(_ line: String) -> Bool {
-        line.hasPrefix("```")
     }
 
     /// `^\s*(-{3,}|\*{3,}|_{3,})\s*$` — a solid run of 3+ of one of `- * _`.

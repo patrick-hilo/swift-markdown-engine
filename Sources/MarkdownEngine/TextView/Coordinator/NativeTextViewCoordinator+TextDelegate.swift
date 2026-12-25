@@ -771,12 +771,11 @@ extension NativeTextViewCoordinator {
     /// not the document.
     func editWindowTouchesExtensionFence(in text: NSString, around range: NSRange) -> Bool {
         let fences = cachedExtensionRegistry.blockEntries
-        guard !fences.isEmpty else { return false }
         guard range.location != NSNotFound, range.location >= 0,
               NSMaxRange(range) <= text.length else { return false }
         let window = text.lineRange(for: range)
         let windowText = text.substring(with: window)
-        return fences.contains { windowText.contains($0.fence) }
+        return windowText.contains("~~~") || windowText.contains("```") || fences.contains { windowText.contains($0.fence) }
     }
 
     /// Compare the touched line's list prefix before and after a proposed

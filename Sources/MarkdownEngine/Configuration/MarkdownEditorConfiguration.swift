@@ -52,6 +52,10 @@ public struct MarkdownEditorConfiguration: Sendable {
     public var tablesUseAvailableWidth: Bool = false
     /// Edit cell Markdown in place while keeping the surrounding table rendered.
     public var editsTableCells: Bool = false
+
+    /// Convert a single formatted paragraph and simple RTF emphasis to Markdown.
+    /// Off by default for hosts that prefer the plain text flavor.
+    public var pastesFormattedProse: Bool = false
     public var spellChecking: SpellCheckingPolicy
     /// How the editor resolves its own height.
     ///

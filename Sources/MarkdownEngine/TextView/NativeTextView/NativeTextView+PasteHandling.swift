@@ -25,11 +25,14 @@ extension NativeTextView {
             return
         }
 
-        let pasteboard = NSPasteboard.general
+        if !pasteContent(from: .general) { pasteAsPlainText(sender) }
+    }
 
+    func pasteContent(from pasteboard: NSPasteboard) -> Bool {
+        guard isEditable else { return false }
         if let imageEmbed = onPasteImage?(pasteboard), !imageEmbed.isEmpty {
             insertBlockEmbed(imageEmbed)
-            return
+            return true
         }
 
         // Our own copy: prefer the private raw-markdown flavor so an in-app
@@ -38,34 +41,42 @@ extension NativeTextView {
         // must win over the HTML branch below.
         if let ownMarkdown = pasteboard.string(forType: MarkdownPasteboardWriter.markdownType), !ownMarkdown.isEmpty {
             insertPreservingBlockquote(ownMarkdown)
-            return
+            return true
         }
 
-        // Rich paste: convert an HTML flavor (Claude, browsers, Word, Notion)
-        // into Markdown so lists, headings, tables, and inline formatting
-        // survive — the Obsidian-style incoming direction. Only run the
-        // converter when the HTML actually carries block-level structure;
-        // inline-only HTML (VS Code's per-line <div>s, a casually copied bold
-        // word or link) would otherwise lose code indentation or gain stray
-        // markdown, so we let it fall through to the clean plain-text flavor.
-        if let html = pasteboard.string(forType: .html),
-           Self.htmlHasBlockStructure(html),
-           let markdown = HTMLToMarkdownConverter.markdown(fromHTML: html) {
+        let plain = pasteboard.string(forType: .string)
+        let rich = pasteboard.availableType(from: [.html, .rtf]) != nil
+        if rich, configuration.pastesFormattedProse, configuration.rawSourceMode || selectionTouchesCode {
+            if let plain, !plain.isEmpty {
+                insertPasted(plain, replacementRange: selectedRange())
+                return true
+            }
+            return false
+        }
+
+        let html = pasteboard.string(forType: .html)
+        if let html, Self.htmlHasBlockStructure(html), let markdown = HTMLToMarkdownConverter.markdown(fromHTML: html) {
             insertPreservingBlockquote(markdown)
-            return
+            return true
         }
 
-        if let pasted = pasteboard.string(forType: .string), !pasted.isEmpty {
+        if configuration.pastesFormattedProse, rich,
+           let markdown = Self.formattedProse(from: pasteboard, html: html, plain: plain) {
+            insertPreservingBlockquote(markdown)
+            return true
+        }
+
+        if let pasted = plain, !pasted.isEmpty {
             insertPreservingBlockquote(normalizingPlainTextBullets(pasted))
-            return
+            return true
         }
 
         if let fileText = textFromPastedFileURL(pasteboard: pasteboard), !fileText.isEmpty {
             insertPreservingBlockquote(fileText)
-            return
+            return true
         }
 
-        pasteAsPlainText(sender)
+        return false
     }
 
     /// Insert pasted content as its own coalescing-fenced undo step: the paste
@@ -149,6 +160,36 @@ extension NativeTextView {
             if textFromPastedFileURL(pasteboard: pasteboard) != nil { return true }
         }
         return super.validateUserInterfaceItem(item)
+    }
+
+    private var selectionTouchesCode: Bool {
+        let selection = selectedRange()
+        if let coordinator = delegate as? NativeTextViewCoordinator {
+            return coordinator.isInsideCode(range: selection, in: string)
+        }
+        return MarkdownDetection.isInsideCodeBlock(range: selection, in: string, registry: configuration.extensionRegistry)
+    }
+
+    /// Keep a single rich paragraph only if its visible text agrees with
+    /// the plain flavor. Preserve boundary whitespace from the clipboard.
+    private static func formattedProse(from board: NSPasteboard, html: String?, plain: String?) -> String? {
+        let candidate: String?
+        if let html {
+            guard html.utf8.count <= 512 * 1024, openingTagCount(html, "p", stopAfter: 2) == 1,
+                  ["strong", "em", "b", "i", "s", "del", "a", "code"].contains(where: {
+                      openingTagCount(html, $0, stopAfter: 1) > 0
+                  }) else { return nil }
+            candidate = HTMLToMarkdownConverter.markdown(fromHTML: html)
+        } else {
+            candidate = board.data(forType: .rtf).flatMap(RTFToMarkdownConverter.markdown)
+        }
+        guard let candidate, candidate.utf8.count <= 128 * 1024 else { return nil }
+        guard let plain else { return candidate }
+        let visible = plain.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !visible.isEmpty, let body = plain.range(of: visible),
+              let parsed = try? AttributedString(markdown: candidate, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)),
+              String(parsed.characters) == visible else { return nil }
+        return plain[..<body.lowerBound] + candidate + plain[body.upperBound...]
     }
 
     // MARK: - HTML structure guard

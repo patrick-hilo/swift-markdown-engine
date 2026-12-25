@@ -929,18 +929,12 @@ enum MarkdownASTStyler {
         let openFence = NSRange(location: start, length: openEnd - start)
 
         let lastLine = ns.lineRange(for: NSRange(location: max(start, end - 1), length: 0))
-        var bt = lastLine.location
-        while bt < NSMaxRange(lastLine), ns.character(at: bt) == 0x60 { bt += 1 }
-        let closeFence = NSRange(location: lastLine.location, length: bt - lastLine.location)
+        let closing = CodeFence(ns.substring(with: lastLine))
+        let closeFence = NSRange(location: lastLine.location, length: closing?.width ?? 0)
         let codeRange = NSRange(location: start, length: NSMaxRange(closeFence) - start)
         let content = NSRange(location: openEnd, length: max(0, lastLine.location - openEnd))
-
-        var language: String?
-        if openFence.length > 3 {
-            let raw = ns.substring(with: NSRange(location: start + 3, length: openFence.length - 3))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            language = raw.isEmpty ? nil : raw
-        }
+        let info = CodeFence(ns.substring(with: openFence))?.info
+        let language = info?.isEmpty == false ? info : nil
         return (codeRange, openFence, content, closeFence, language)
     }
 

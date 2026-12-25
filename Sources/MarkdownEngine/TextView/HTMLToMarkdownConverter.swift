@@ -443,7 +443,7 @@ enum HTMLToMarkdownConverter {
     /// literal text does not re-parse as markdown. Conservative: only a leading
     /// block marker at the start of the run, plus inline emphasis/code/link
     /// delimiters, are escaped. Code spans/fences bypass this (they use rawText).
-    private static func escapeMarkdown(_ s: String) -> String {
+    static func escapeMarkdown(_ s: String) -> String {
         guard !s.isEmpty else { return s }
         let chars = Array(s)
         var out = ""

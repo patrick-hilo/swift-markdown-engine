@@ -583,6 +583,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         }
         // Full-width table mode centers the prose container inside a full-width text view.
         textView.configuration.editsTableCells = configuration.editsTableCells
+        textView.configuration.pastesFormattedProse = configuration.pastesFormattedProse
         let tableGeometryChanged = textView.configuration.tablesUseAvailableWidth != configuration.tablesUseAvailableWidth
             || textView.configuration.textInsets.horizontal != configuration.textInsets.horizontal
         textView.configuration.tablesUseAvailableWidth = configuration.tablesUseAvailableWidth
