@@ -82,7 +82,7 @@ struct MarkdownHTMLRendererTests {
 
         Contact user@example.org.
         """
-        let rendered = MarkdownHTMLRenderer.html(from: source, destinations: options)
+        let rendered = MarkdownHTMLRenderer.html(from: source, destinations: options, formattedTables: true)
         #expect(rendered.contains("<th><strong>Head</strong></th>"))
         #expect(rendered.contains("<td><code>a|b</code></td>"))
         #expect(rendered.contains(">3</td>"))

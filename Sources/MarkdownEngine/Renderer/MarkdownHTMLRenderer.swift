@@ -31,13 +31,15 @@ public enum MarkdownHTMLRenderer {
 
     /// Render `markdown` to an HTML fragment (block elements joined by newlines).
     /// `extensions` render their spans (e.g. `<mark>` for highlight); an
-    /// unregistered extension's syntax stays literal text.
+    /// unregistered extension's syntax stays literal text. Set `formattedTables`
+    /// to render inlines and column alignment instead of plain escaped cells.
     public static func html(
         from markdown: String,
         extensions: [any MarkdownExtension] = [],
         directives: [any MarkdownDirective] = [],
         directiveSettings: DirectiveRegistrySettings = .default,
-        destinations: Destinations = .init()
+        destinations: Destinations = .init(),
+        formattedTables: Bool = false
     ) -> String {
         let ns = markdown as NSString
         let env = Env(registry: ExtensionRegistry(
@@ -53,7 +55,7 @@ public enum MarkdownHTMLRenderer {
                           var out: [String: any MarkdownDirective] = [:]
                           for directive in directives { out[directive.id] = directive }
                           return out
-                      }(), destinations: destinations)
+                      }(), destinations: destinations, formattedTables: formattedTables)
         let blocks = DocumentAST.parse(markdown, registry: env.registry)
         let pieces = blocks.compactMap { block(for: $0, ns: ns, env: env) }
         return pieces.joined(separator: "\n")
@@ -65,6 +67,7 @@ public enum MarkdownHTMLRenderer {
         let byID: [String: any MarkdownExtension]
         var directivesByID: [String: any MarkdownDirective] = [:]
         var destinations: Destinations = .init()
+        var formattedTables = false
         static let empty = Env(registry: .empty, byID: [:])
 
         /// The directive behind an AST node id, or nil when the node is an
@@ -258,6 +261,7 @@ public enum MarkdownHTMLRenderer {
         }
         func cells(_ row: [String], tag: String) -> String {
             row.enumerated().map { index, text in
+                guard env.formattedTables else { return "<\(tag)>\(escape(text))</\(tag)>" }
                 let content = renderInlines(InlineParser.parse(text, registry: env.registry), ns: text as NSString, env: env)
                 let align: String
                 switch parsed.alignments[index] {
