@@ -676,6 +676,8 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
             && !fontChanged {
             return
         }
+        if !fontChanged, !isNodeSwitch, !rawSourceModeChanged, context.coordinator.didInitialFormatting,
+           context.coordinator.adoptRestoredParagraph(text, in: textView) { return }
         if fontChanged {
             context.coordinator.didInitialFormatting = false
         }

@@ -453,6 +453,56 @@ extension NativeTextViewCoordinator {
         return paragraphs
     }
 
+    /// A native undo may change text storage without textDidChange. The
+    /// host then publishes the restored source. When both sides already
+    /// agree, rebuilding the view would wipe the attributes and layout of
+    /// every untouched paragraph. Limit this path to one plain body line.
+    func adoptRestoredParagraph(_ source: String, in view: NativeTextView) -> Bool {
+        guard !configuration.rawSourceMode, !isWritingToolsActive, !stagedStylingActive, !view.hasMarkedText(),
+              wikiLinkMetadata.isEmpty, (lastComputedStorage as NSString).isEqual(to: lastSyncedText),
+              (view.string as NSString).isEqual(to: source) else { return false }
+        let old = lastSyncedText as NSString, new = source as NSString
+        let selection = view.selectedRange()
+        guard selection.location != NSNotFound, NSMaxRange(selection) <= new.length else { return false }
+        let line = new.paragraphRange(for: selection)
+        guard line.length > 0, line.length <= 4096, line.location < old.length else { return false }
+        let prior = old.paragraphRange(for: NSRange(location: line.location, length: 0))
+        guard prior.location == line.location, prior.length <= 4096,
+              old.length - prior.length == new.length - line.length else { return false }
+
+        func isPlain(_ line: String) -> Bool {
+            let text = line.trimmingCharacters(in: .newlines)
+            return text.first?.isLetter == true && text.allSatisfy {
+                $0.isLetter || $0.isNumber || " .,:;!?".contains($0)
+            }
+        }
+        let replacement = new.substring(with: line)
+        let original = old.substring(with: prior)
+        guard isPlain(replacement), isPlain(original),
+              original.last?.isNewline == replacement.last?.isNewline,
+              new.isEqual(to: old.replacingCharacters(in: prior, with: replacement)) else { return false }
+        parseGeneration &+= 1
+        let parsed = parsedDocument(for: source)
+        guard !parseState.frontMatterChanged, !parseState.footnoteContextChanged,
+              parsed.blocks.contains(where: { $0.range == line && $0.kind == .paragraph }) else { return false }
+
+        lastSyncedText = source
+        lastComputedStorage = source
+        activeTokenIndices = activeTokenIndices(parsed: parsed, selection: selection, in: new, suppressed: !view.isEditable)
+        restyleTextView(view, paragraphCandidates: [line], tokens: parsed.tokens,
+                        classified: parsed.classified, blocks: parsed.blocks, localEdit: true)
+        previousActiveTokenIndices = activeTokenIndices
+        previousCaretLocation = selection.location
+        previousSelectedRange = selection
+        updateCodeBlockSelection(textView: view, parsed: parsed)
+        if let scroll = view.enclosingScrollView {
+            view.ensureLayout(forCharacterRange: line)
+            view.recalcOverscroll(for: scroll, debugTag: "localUndo")
+            (scroll as? ClampedScrollView)?.clampToInsets()
+        }
+        return true
+    }
+
     func restyleParagraphs(_ paragraphs: [NSRange], in textView: NSTextView) {
         let docText = textView.string      // one O(doc) bridge, reused below
         let parsed = parsedDocument(for: docText)
