@@ -34,6 +34,7 @@ extension MarkdownStyler {
         let codeBlock: [IndexedToken]
         let footnoteExclusions: [NSRange]
         var contents: ContentsSnapshot? = nil
+        var references: ReferenceLinks = .empty
     }
 
     struct StylingContext {
@@ -253,6 +254,7 @@ enum MarkdownStyler {
             caretLocation: caretLocation, selection: selection, wikiLinkIDProvider: wikiLinkIDProvider,
             scopedRanges: scopedRanges, precomputedBlocks: precomputedBlocks,
             footnoteExclusions: classified?.footnoteExclusions,
+            references: classified?.references,
             configuration: configuration
         )
         let astMs = Double(DispatchTime.now().uptimeNanoseconds - astT0) / 1_000_000

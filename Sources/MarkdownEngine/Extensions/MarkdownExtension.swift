@@ -193,6 +193,7 @@ struct ExtensionRegistry {
 
     let entries: [Entry]
     private(set) var recognizesParenMath = false
+    private(set) var referenceLinks = false
     // Avoid visiting every extension at every ordinary prose character.
     // Colliding character codes fall through to the exact comparison.
     private var openerMask: UInt64 = 0
@@ -222,15 +223,16 @@ struct ExtensionRegistry {
         self.fingerprint = fingerprint
     }
 
-    init(extensions: [any MarkdownExtension], directives: DirectiveRegistry = .empty) {
+    init(extensions: [any MarkdownExtension], directives: DirectiveRegistry = .empty, referenceLinks: Bool = false) {
         // Directives alone are a non-empty grammar: only bail out when BOTH
         // halves are empty, or a directive-only configuration would parse as
         // pure markdown.
-        guard !extensions.isEmpty || !directives.isEmpty else {
+        guard !extensions.isEmpty || !directives.isEmpty || referenceLinks else {
             self = .empty
             return
         }
         self.directives = directives
+        self.referenceLinks = referenceLinks
         self.entries = extensions.compactMap { ext in
             guard let syntax = ext.inline else { return nil }
             return Entry(
@@ -273,12 +275,11 @@ struct ExtensionRegistry {
         // the halves distinguishable; an empty half contributes nothing, so a
         // directive-free registry keeps the fingerprint it had before
         // directives existed.
-        self.fingerprint = directives.isEmpty
-            ? extensionFingerprint
-            : extensionFingerprint + "~" + directives.fingerprint
+        let grammar = directives.isEmpty ? extensionFingerprint : extensionFingerprint + "~" + directives.fingerprint
+        self.fingerprint = referenceLinks ? "ref:" + grammar : grammar
     }
 
-    var isEmpty: Bool { entries.isEmpty && blockEntries.isEmpty && directives.isEmpty }
+    var isEmpty: Bool { entries.isEmpty && blockEntries.isEmpty && directives.isEmpty && !referenceLinks }
 
     /// The first registered block rule whose fence opens `line` (column 0),
     /// or nil. Registration order is precedence, matching the inline rules.
@@ -295,7 +296,7 @@ struct ExtensionRegistry {
 extension MarkdownEditorConfiguration {
     /// The parser-facing registry derived from `extensions` and `directives`.
     var extensionRegistry: ExtensionRegistry {
-        ExtensionRegistry(extensions: extensions, directives: directiveRegistry)
+        ExtensionRegistry(extensions: extensions, directives: directiveRegistry, referenceLinks: resolvesReferenceLinks)
     }
 
     /// Styler-facing lookup: extension behavior by id.

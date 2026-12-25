@@ -209,6 +209,7 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate {
     var cachedParsedText: String?
     var cachedParsedDocument: ParsedDocument?
     var pendingContentsRefresh = false
+    var pendingReferenceRefresh = false
     /// Monotonic edit counter: bumped whenever the text storage can have
     /// changed. Lets `parsedDocument` return cache hits in O(1) instead of an
     /// O(doc) string compare. Any code that mutates the storage directly

@@ -358,6 +358,26 @@ extension NativeTextViewCoordinator {
             }
         }
 
+        let definitions = parseState.currentReferences
+        // A definition can change a link far outside the edited paragraph.
+        // Look up current positions after the text storage finishes its edit.
+        if let previous = cachedParsedDocument, previous.classified.references != definitions,
+           !pendingReferenceRefresh {
+            pendingReferenceRefresh = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.pendingReferenceRefresh = false
+                guard let view = self.textView, !view.hasMarkedText(),
+                      let latest = self.cachedParsedDocument else { return }
+                let text = view.string as NSString
+                let scopes = latest.tokens.compactMap { token -> NSRange? in
+                    guard token.kind == .link, NSMaxRange(token.range) <= text.length,
+                          ReferenceLinks.isReference(token.markerRanges, in: text) else { return nil }
+                    return text.paragraphRange(for: token.range)
+                }
+                if !scopes.isEmpty { self.restyleParagraphs(scopes, in: view) }
+            }
+        }
         let contents = configuration.rendersTableOfContents
             ? ContentsSnapshot(text: text as NSString, blocks: parseState.currentBlocks, tokens: tokens) : nil
         // TextKit carries the anchor across edits before it. Repaint only
@@ -395,7 +415,7 @@ extension NativeTextViewCoordinator {
                 imageEmbed: imageEmbedIdx, imageLink: imageLinkIdx,
                 table: tableIdx, code: codeTokens,
                 codeBlock: codeBlockTokensWithIndices.map { ($0.index, $0.token) },
-                footnoteExclusions: parseState.currentFootnoteRanges, contents: contents),
+                footnoteExclusions: parseState.currentFootnoteRanges, contents: contents, references: definitions),
             version: parsedDocumentVersion
         )
         cachedParsedText = text

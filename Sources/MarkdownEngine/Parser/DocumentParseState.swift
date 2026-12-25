@@ -30,6 +30,7 @@ final class DocumentParseState {
     private(set) var footnoteContextChanged = false
     private(set) var frontMatterChanged = false
     private var footnoteProtectedRanges: [NSRange] = []
+    private var references = ReferenceLinks.empty
     /// Registry fingerprint the stored tokens were computed under; a change
     /// (extension registered/unregistered at runtime) invalidates the splice
     /// base — old tokens must not be reused under a new grammar.
@@ -52,12 +53,18 @@ final class DocumentParseState {
         return footnoteProtectedRanges
     }
 
+    var currentReferences: ReferenceLinks {
+        lock.lock(); defer { lock.unlock() }
+        return references
+    }
+
     /// Drop all state (document switch / full rebuild) — the next parse
     /// re-extracts and re-parses from scratch.
     func invalidate() {
         lock.lock()
         valid = false
         chars = []; blocks = []; tokens = []; footnoteProtectedRanges = []
+        references = .empty
         footnoteContextChanged = false
         frontMatterChanged = false
         lock.unlock()
@@ -76,6 +83,7 @@ final class DocumentParseState {
         let prevBlocks = blocks
         let prevTokens = tokens
         let previousProtectedRanges = footnoteProtectedRanges
+        let previousReferences = references
         let wasValid = valid && fingerprint == registry.fingerprint
         lock.unlock()
 
@@ -123,8 +131,10 @@ final class DocumentParseState {
         }
 
         var registry = registry
-        if wasValid, !registry.footnoteContextPrepared, let diff,
-           FootnoteContext.canShiftAfterWordEdit(old: prevChars, new: newChars, diff: diff) {
+        let plainWordEdit = wasValid && diff.map {
+            FootnoteContext.canShiftAfterWordEdit(old: prevChars, new: newChars, diff: $0)
+        } == true
+        if plainWordEdit, !registry.footnoteContextPrepared, let diff {
             registry.footnoteExcludedRanges = FootnoteContext.shifted(previousProtectedRanges, diff: diff)
             registry.footnoteContextPrepared = true
             footnoteContextChanged = false
@@ -162,6 +172,12 @@ final class DocumentParseState {
             )?.tokens
         }
         let resolvedTokens = newTokens ?? MarkdownTokenizer.fullTokens(blocks: resolvedBlocks, ns: ns, registry: registry)
+        // The same proof excludes definition lines (which start with
+        // '['). Labels and destinations contain no absolute offsets.
+        let definitions: ReferenceLinks
+        if !registry.referenceLinks { definitions = .empty }
+        else if plainWordEdit && !frontMatterChanged { definitions = previousReferences }
+        else { definitions = ReferenceLinks.parse(in: ns, blocks: resolvedBlocks) }
         let tTokens = DispatchTime.now().uptimeNanoseconds
         PerfTrace.note {
             let ms = { (a: UInt64, b: UInt64) in String(format: "%.2f", Double(b - a) / 1_000_000) }
@@ -175,6 +191,7 @@ final class DocumentParseState {
         blocks = resolvedBlocks
         tokens = resolvedTokens
         footnoteProtectedRanges = registry.footnoteExcludedRanges
+        references = definitions
         valid = true
         fingerprint = registry.fingerprint
         lock.unlock()

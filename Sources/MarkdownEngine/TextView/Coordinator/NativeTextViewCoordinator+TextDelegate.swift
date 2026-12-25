@@ -1057,6 +1057,20 @@ extension NativeTextViewCoordinator {
                 }
             }
         }
+        if configuration.resolvesReferenceLinks, let url = link as? URL,
+           url.scheme == nil, url.relativeString.hasPrefix("#") {
+            // Fragment navigation keeps the new caret. Consume an unknown
+            // fragment too: it must never leave the document via Launch Services.
+            let name = String(url.relativeString.dropFirst())
+            let text = textView.string
+            if let target = HeadingIdentifiers.target(name.removingPercentEncoding ?? name, in: text as NSString,
+                    tokens: parsedDocument(for: text).tokens, registry: cachedExtensionRegistry) {
+                let destination = NSRange(location: target, length: 0)
+                textView.setSelectedRange(destination)
+                textView.scrollRangeToVisible(destination)
+            }
+            return true
+        }
         guard let target = WikiLinkService.resolveIdentifier(link: link, textView: textView, at: charIndex) else {
             // Web link (URL-valued): returning false lets AppKit open the URL
             // (the mouseDown fallback mirrors that). Opening a link is navigation

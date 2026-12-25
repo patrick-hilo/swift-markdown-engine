@@ -291,7 +291,7 @@ enum InlineParser {
     }
 
     private static func matchClaimedSpan(_ ns: NSString, _ len: Int, at i: Int, registry: ExtensionRegistry) -> Span? {
-        if let span = matchBuiltIn(ns, len, at: i) { return span }
+        if let span = matchBuiltIn(ns, len, at: i, referenceLinks: registry.referenceLinks) { return span }
         // Directives (`@font(size: 18){…}`) match after every built-in and
         // BEFORE the extension loop below, on the same terms as extension
         // spans: registered names only, and a rejection leaves the candidate
@@ -336,14 +336,15 @@ enum InlineParser {
     /// The built-in constructs, tried exclusively in fixed precedence order —
     /// the first branch whose trigger matches decides (nil = stays literal
     /// for built-ins), exactly the pre-extension behavior.
-    private static func matchBuiltIn(_ ns: NSString, _ len: Int, at i: Int) -> Span? {
+    private static func matchBuiltIn(_ ns: NSString, _ len: Int, at i: Int, referenceLinks: Bool) -> Span? {
         let c = ns.character(at: i)
         let c1 = peek(ns, i + 1, len)
         let c2 = peek(ns, i + 2, len)
         if c == bang, c1 == lbracket, c2 == lbracket { return matchImageEmbed(ns, len, start: i) }
         if c == lbracket, c1 == lbracket { return matchWikiLink(ns, len, start: i) }
         if c == bang, c1 == lbracket { return matchImage(ns, len, start: i) }
-        if c == lbracket { return matchLink(ns, len, start: i) }
+        if c == lbracket { return matchLink(ns, len, start: i, referenceLinks: referenceLinks) }
+        if referenceLinks, c == 60, c1 == 104 || c1 == 72 { return matchAngleURL(ns, len, start: i) }
         if c == dollar, c1 != dollar { return matchInlineLatex(ns, len, start: i) }
         return nil
     }
@@ -462,12 +463,49 @@ enum InlineParser {
         )
     }
 
-    /// `[ text ]( url )`
-    private static func matchLink(_ ns: NSString, _ len: Int, start i: Int) -> Span? {
+    private static func matchAngleURL(_ ns: NSString, _ len: Int, start: Int) -> Span? {
+        var i = start + 1
+        while i < len {
+            let code = ns.character(at: i)
+            if code <= 32 || code == 60 || code == 34 || code == backslash { return nil }
+            if code == 62 {
+                let body = NSRange(location: start + 1, length: i - start - 1)
+                let value = ns.substring(with: body)
+                guard let url = URL(string: value), let scheme = url.scheme?.lowercased(),
+                      scheme == "https" || scheme == "http", url.host?.isEmpty == false else { return nil }
+                return .link(range: NSRange(location: start, length: i - start + 1), textRange: body, url: body,
+                             markers: [NSRange(location: start, length: 1), NSRange(location: i, length: 1)])
+            }
+            i += 1
+        }
+        return nil
+    }
+
+    /// The URL range of a reference points at its local identifier. Resolve
+    /// it only while rendering so block caches need no document-global key.
+    private static func matchLink(_ ns: NSString, _ len: Int, start i: Int, referenceLinks: Bool) -> Span? {
         let textStart = i + 1
         guard let closeBracket = closingLabelBracket(ns, len, from: textStart, rejectsNestedLinks: true),
-              closeBracket > textStart,
-              peek(ns, closeBracket + 1, len) == lparen,
+              closeBracket > textStart else { return nil }
+        if referenceLinks, peek(ns, closeBracket + 1, len) == lbracket,
+           peek(ns, i - 1, len) != bang, ns.character(at: textStart) != 94 {
+            let start = closeBracket + 2
+            var end = start
+            while end < len && end - start <= 999 {
+                let ch = ns.character(at: end)
+                if ch == lbracket || ch == newline || ch == 13 { return nil }
+                if ch == rbracket {
+                    guard peek(ns, end + 1, len) != lparen, peek(ns, start, len) != 94 else { return nil }
+                    let body = NSRange(location: textStart, length: closeBracket - textStart)
+                    let label = start == end ? body : NSRange(location: start, length: end - start)
+                    return .link(range: NSRange(location: i, length: end + 1 - i), textRange: body, url: label,
+                                 markers: [i, closeBracket, closeBracket + 1, end].map { NSRange(location: $0, length: 1) })
+                }
+                end += 1
+            }
+            return nil
+        }
+        guard peek(ns, closeBracket + 1, len) == lparen,
               let closeParen = balancedParen(ns, len, from: closeBracket + 2) else { return nil }
         let urlStart = closeBracket + 2
         guard closeParen > urlStart else { return nil }
@@ -799,8 +837,9 @@ enum InlineParser {
             case .link(let range, let textRange, let url, let markers):
                 var labelRegistry = registry
                 labelRegistry.footnoteExcludedRanges = [textRange]
-                result.append(.link(range: range, textRange: textRange, url: url, markers: markers,
-                                     children: reparse(textRange, ns: ns, registry: labelRegistry)))
+                let label: [InlineNode] = markers.count == 2 ? [.text(textRange)]
+                    : reparse(textRange, ns: ns, registry: labelRegistry)
+                result.append(.link(range: range, textRange: textRange, url: url, markers: markers, children: label))
             case .image(let range, let alt, let url, let markers):
                 result.append(.image(range: range, alt: alt, url: url, markers: markers))
             case .wikiLink(let range, let name, let id, let markers):

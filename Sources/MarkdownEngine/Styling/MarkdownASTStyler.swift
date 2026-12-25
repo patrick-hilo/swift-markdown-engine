@@ -32,6 +32,7 @@ enum MarkdownASTStyler {
         scopedRanges: [NSRange]? = nil,
         precomputedBlocks: [Block]? = nil,
         footnoteExclusions: [NSRange]? = nil,
+        references: ReferenceLinks? = nil,
         configuration: MarkdownEditorConfiguration = .default
     ) -> [StyledRange] {
         let baseFont = NSFont(name: fontName, size: fontSize) ?? .systemFont(ofSize: fontSize)
@@ -61,6 +62,8 @@ enum MarkdownASTStyler {
         }
         let blocks = DocumentAST.parse(text, scopedRanges: scopedRanges, precomputedBlocks: precomputedBlocks,
                                        registry: registry)
+        let definitions = references ?? (configuration.resolvesReferenceLinks
+            ? ReferenceLinks.parse(in: ns, blocks: precomputedBlocks ?? BlockParser.parse(text, registry: registry)) : .empty)
         let ctx = Ctx(
             ns: ns,
             fontName: fontName,
@@ -75,6 +78,7 @@ enum MarkdownASTStyler {
             selection: selection,
             config: configuration,
             extensionsByID: configuration.extensionsByID,
+            references: definitions,
             wikiLinkID: wikiLinkIDProvider,
             scopedRanges: scopedRanges,
             scopeIndex: scopedRanges.map(RangeIndex.init),
@@ -730,6 +734,7 @@ enum MarkdownASTStyler {
         let selection: NSRange?
         let config: MarkdownEditorConfiguration
         let extensionsByID: [String: any MarkdownExtension]
+        let references: ReferenceLinks
         let wikiLinkID: (NSRange) -> String?
         let scopedRanges: [NSRange]?
         /// The scoped ranges in document order for the per-block scope test; a paste of
@@ -1026,10 +1031,21 @@ enum MarkdownASTStyler {
         children: [InlineNode], font: NSFont, ctx: Ctx, into attrs: inout [StyledRange]
     ) {
         attrs.append((range, [.spellingState: 0]))
-        var urlString = ctx.ns.substring(with: urlRange)
-        if !urlString.contains("://") { urlString = "https://\(urlString)" }
+        let destination: URL?
+        if ReferenceLinks.isReference(markers, in: ctx.ns) {
+            destination = ctx.references.editorURL(urlRange, in: ctx.ns)
+            guard destination != nil else {
+                styleInlines(children, font: font, ctx: ctx, into: &attrs)
+                return
+            }
+        } else {
+            var raw = ctx.ns.substring(with: urlRange)
+            let local = ctx.config.resolvesReferenceLinks && (raw.hasPrefix("#") || raw.lowercased().hasPrefix("mailto:"))
+            if !local && !raw.contains("://") { raw = "https://" + raw }
+            destination = URL(string: raw)
+        }
         let isActive = ctx.isActive(range)
-        if let url = URL(string: urlString) {
+        if let url = destination {
             if isActive {
                 attrs.append((textRange, [
                     .foregroundColor: ctx.theme.link.withAlphaComponent(ctx.config.link.activeLinkAlpha),
@@ -1102,8 +1118,9 @@ enum MarkdownASTStyler {
             case .ext(let node):
                 if !ctx.isActive(node.range) { shrink(node.markers, ctx: ctx, into: &attrs) }
                 shrinkInlineMarkers(node.children, ctx: ctx, into: &attrs)
-            case .link(let range, _, _, let markers, let children):
-                if !ctx.isActive(range) {
+            case .link(let range, _, let urlRange, let markers, let children):
+                let resolved = !ReferenceLinks.isReference(markers, in: ctx.ns) || ctx.references.editorURL(urlRange, in: ctx.ns) != nil
+                if resolved && !ctx.isActive(range) {
                     shrink(markers, ctx: ctx, into: &attrs)
                     if markers.count >= 4 {   // also hide the "(url)" run
                         let hide = NSRange(location: markers[2].location,

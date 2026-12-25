@@ -40,12 +40,14 @@ public enum MarkdownHTMLRenderer {
         directiveSettings: DirectiveRegistrySettings = .default,
         destinations: Destinations = .init(),
         formattedTables: Bool = false,
-        headingNavigation: Bool = false
+        headingNavigation: Bool = false,
+        referenceLinks: Bool = false
     ) -> String {
         let ns = markdown as NSString
-        let env = Env(registry: ExtensionRegistry(
+        var env = Env(registry: ExtensionRegistry(
                           extensions: extensions,
-                          directives: DirectiveRegistry(directives: directives, settings: directiveSettings)
+                          directives: DirectiveRegistry(directives: directives, settings: directiveSettings),
+                          referenceLinks: referenceLinks
                       ),
                       byID: {
                           var out: [String: any MarkdownExtension] = [:]
@@ -57,7 +59,9 @@ public enum MarkdownHTMLRenderer {
                           for directive in directives { out[directive.id] = directive }
                           return out
                       }(), destinations: destinations, formattedTables: formattedTables)
-        let blocks = DocumentAST.parse(markdown, registry: env.registry)
+        let sourceBlocks = BlockParser.parse(markdown, registry: env.registry)
+        if referenceLinks { env.references = ReferenceLinks.parse(in: ns, blocks: sourceBlocks) }
+        let blocks = DocumentAST.parse(markdown, precomputedBlocks: sourceBlocks, registry: env.registry)
         if headingNavigation { return withNavigation(blocks, ns: ns, env: env) }
         let pieces = blocks.compactMap { block(for: $0, ns: ns, env: env) }
         return pieces.joined(separator: "\n")
@@ -67,24 +71,13 @@ public enum MarkdownHTMLRenderer {
     /// let ordinary fragment links and the contents marker share destinations.
     private static func withNavigation(_ blocks: [BlockNode], ns: NSString, env: Env) -> String {
         var ids: [Int: String] = [:]
-        var used: Set<String> = []
-        var next: [String: Int] = [:]
+        var identifiers = HeadingIdentifiers()
         var items: [String] = []
         for node in blocks {
             guard case .heading(let level, let range, _, let children) = node else { continue }
             let title = ContentsSnapshot.titleWithoutClosingHashes(ContentsSnapshot.plainText(children, in: ns))
             guard !title.isEmpty else { continue }
-            let base = title.lowercased().split(whereSeparator: { $0.isWhitespace })
-                .map { $0.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" } }
-                .filter { !$0.isEmpty }.joined(separator: "-")
-            let stem = base.isEmpty ? "section" : base
-            var id = stem
-            var suffix = next[stem, default: 1]
-            while !used.insert(id).inserted {
-                id = "\(stem)-\(suffix)"
-                suffix += 1
-            }
-            next[stem] = suffix
+            let id = identifiers.insert(title)
             ids[range.location] = id
             items.append("<div style=\"margin-left: \(max(0, level - 1))em\"><a href=\"#\(id)\">\(escape(title))</a></div>")
         }
@@ -109,6 +102,7 @@ public enum MarkdownHTMLRenderer {
         var directivesByID: [String: any MarkdownDirective] = [:]
         var destinations: Destinations = .init()
         var formattedTables = false
+        var references = ReferenceLinks.empty
         static let empty = Env(registry: .empty, byID: [:])
 
         /// The directive behind an AST node id, or nil when the node is an
@@ -144,7 +138,8 @@ public enum MarkdownHTMLRenderer {
             let l = min(max(level, 1), 6)
             return "<h\(l)>\(renderInlines(inlines, ns: ns, env: env))</h\(l)>"
 
-        case .paragraph(_, let inlines):
+        case .paragraph(let range, let inlines):
+            if env.registry.referenceLinks, ReferenceLinks.isDefinitionBlock(ns.substring(with: range)) { return nil }
             return "<p>\(renderInlines(inlines, ns: ns, env: env))</p>"
 
         case .blockquote(let range, _):
@@ -349,9 +344,15 @@ public enum MarkdownHTMLRenderer {
             case .boldItalic: return "<strong><em>\(inner)</em></strong>"
             }
 
-        case .link(_, _, let url, _, let children):
+        case .link(let range, _, let url, let markers, let children):
             let label = renderInlines(children, ns: ns, env: env, linkable: false)
-            let raw = ns.substring(with: url)
+            let raw: String
+            if ReferenceLinks.isReference(markers, in: ns) {
+                guard let destination = env.references.lookup(url, in: ns) else { return escape(ns.substring(with: range)) }
+                raw = destination
+            } else {
+                raw = ns.substring(with: url)
+            }
             guard let href = env.destinations.link(raw) else { return label }
             return "<a href=\"\(escape(href))\">\(label)</a>"
 

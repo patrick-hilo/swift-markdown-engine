@@ -54,6 +54,8 @@ public struct MarkdownEditorConfiguration: Sendable {
     public var editsTableCells: Bool = false
     /// Display a lone [TOC] paragraph as live links to the document headings.
     public var rendersTableOfContents: Bool = false
+    /// Resolve explicit Markdown references, fragment links and angle URLs.
+    public var resolvesReferenceLinks: Bool = false
 
     /// Convert a single formatted paragraph and simple RTF emphasis to Markdown.
     /// Off by default for hosts that prefer the plain text flavor.

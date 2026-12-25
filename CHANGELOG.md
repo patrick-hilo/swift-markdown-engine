@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Support explicit reference links, angle URLs and local heading navigation on request. Share heading IDs between HTML and the editor.
+
 - Recognize `\(…\)` math with an opt-in extension and skip unrelated extension scans in ordinary prose. Preserve ordinary escapes and unclosed pairs.
 
 - Offer a clickable `[TOC]` preview and optional matching anchors in HTML. Update links on source edits without rewriting the marker.
