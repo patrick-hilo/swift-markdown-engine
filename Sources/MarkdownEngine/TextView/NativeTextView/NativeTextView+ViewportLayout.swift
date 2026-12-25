@@ -141,8 +141,11 @@ extension NativeTextView: MarkdownViewportLayout {
                         clip.scroll(to: CGPoint(x: clip.bounds.minX, y: fraction * extent))
                         scroll.reflectScrolledClipView(clip)
                         manager.textViewportLayoutController.layoutViewport()
+                        // Once a large reflow is in progress, settle to a
+                        // tighter tolerance. A residual 25% overestimate can
+                        // send the next drag beyond the end of long prose.
                         guard attempt < 2, let measured = self.viewportEndHeight(),
-                              abs(measured - self.estimatedContentHeightFloor) > extent / 4 else { break }
+                              abs(measured - self.estimatedContentHeightFloor) > extent / 8 else { break }
                         self.updateViewportHeight(measured, in: scroll)
                         extent = max(1, (scroll.documentView?.bounds.height ?? self.frame.height) - clip.bounds.height)
                     }
