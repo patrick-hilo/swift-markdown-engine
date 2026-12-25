@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Adopt single-line undo inside ordinary text containing emphasis or strikethrough if marker runs and block type agree.
+
 - Reset the edit length after adopting a native undo. The next keystroke uses the restored document as its baseline.
 
 - Keep a native undo in a plain heading local when the heading level, newline and surrounding source are unchanged.

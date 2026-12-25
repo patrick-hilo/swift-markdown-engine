@@ -54,6 +54,19 @@ struct RestoredParagraphTests {
         #expect(!adopt("# A\n", "# A\r", selection: 2))
     }
 
+    @Test func acceptsCorrectionsAroundUnchangedInlineEmphasis() {
+        for marker in ["**", "*", "_", "~~"] {
+            let word = marker + "Text" + marker
+            #expect(adopt("A \(word)\n", "An \(word)\n", selection: 2))
+            #expect(adopt("## A \(word)\n", "## A! \(word)\n", selection: 4))
+            #expect(adopt("A \(word)\n", "A \(marker)Texts\(marker)\n", selection: 6))
+        }
+        #expect(!adopt("A **word**\n", "A word\n", selection: 2))
+        #expect(!adopt("A *word*\n", "A _word_\n", selection: 2))
+        #expect(!adopt("A **word**\n", "A **word*\n", selection: 2))
+        #expect(!adopt("A **word**\n", "A **word**\n\n", selection: 2))
+    }
+
     @Test func fallsBackForStructuralOrDistantChanges() {
         #expect(!adopt("A\n\nB\n", "A\n\nC\n", selection: 0))
         #expect(!adopt("A\n\nB\n", "C\n\nD\n", selection: 0))

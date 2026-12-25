@@ -514,7 +514,7 @@ extension NativeTextViewCoordinator {
 
         // Changing a heading's words is local too. A level change, a new
         // marker or a different line ending must still take the rebuild path.
-        func shape(_ line: String) -> (level: Int, ending: Character?)? {
+        func shape(_ line: String) -> (level: Int, ending: Character?, markers: [String])? {
             var body = line[...]
             let ending = body.last?.isNewline == true ? body.removeLast() : nil
             let level = body.prefix { $0 == "#" }.count
@@ -524,10 +524,20 @@ extension NativeTextViewCoordinator {
                 guard body.first == " " else { return nil }
                 body = body.dropFirst()
             }
-            guard body.first?.isLetter == true, body.allSatisfy({
-                $0.isLetter || $0.isNumber || " .,:;!?".contains($0)
-            }) else { return nil }
-            return (level, ending)
+            guard body.first?.isLetter == true else { return nil }
+            var markers: [String] = []
+            var inMarker = false
+            for character in body {
+                if "*_~".contains(character) {
+                    if !inMarker { markers.append("") }
+                    markers[markers.count - 1].append(character)
+                    inMarker = true
+                } else {
+                    guard character.isLetter || character.isNumber || " .,:;!?".contains(character) else { return nil }
+                    inMarker = false
+                }
+            }
+            return (level, ending, markers)
         }
         let replacement = new.substring(with: line)
         let original = old.substring(with: prior)
