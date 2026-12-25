@@ -4,7 +4,9 @@ struct SourceCacheKey: Hashable {
     private let text: String
 
     init(_ text: String) {
-        self.text = text
+        var native = text
+        native.makeContiguousUTF8()
+        self.text = native
     }
 
     static func == (left: Self, right: Self) -> Bool {

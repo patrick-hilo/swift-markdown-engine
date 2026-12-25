@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Avoid formatting a combined string for each parser cache lookup and shifting thousands of entries on eviction. Keep source offsets exact across Unicode spellings.
+
 - Keep changes to local emphasis markers within the restored block on undo, including unpaired delimiters.
 
 - Keep undo local before an unchanged inline link in a paragraph or ATX heading, including after a long scroll.

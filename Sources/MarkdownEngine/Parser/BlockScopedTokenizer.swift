@@ -15,9 +15,17 @@ import Foundation
 extension MarkdownTokenizer {
 
     /// Per-block memo (substring → block-relative tokens): only the edited block re-parses, O(change). FIFO-capped, locked.
+    private struct BlockTokenKey: Hashable {
+        let kind: BlockKind
+        let excluded: [NSRange]
+        let extensions: SourceCacheKey
+        let source: SourceCacheKey
+    }
+
     private static let blockTokenLock = NSLock()
-    private static var blockTokenCache: [SourceCacheKey: [MarkdownToken]] = [:]
-    private static var blockTokenOrder: [SourceCacheKey] = []
+    private static var blockTokenCache: [BlockTokenKey: [MarkdownToken]] = [:]
+    private static var blockTokenOrder: [BlockTokenKey] = []
+    private static var nextToEvict = 0
     private static let blockTokenCacheCap = 4096
 
     // Document-level token memo: re-tokenize only the touched blocks; the rest shift by the delta.
@@ -176,7 +184,10 @@ extension MarkdownTokenizer {
     /// the token logic. The key carries the registry fingerprint — the same text
     /// tokenizes differently under a different extension set.
     static func cachedBlockTokens(kind: BlockKind, sub: String, registry: ExtensionRegistry = .empty) -> [MarkdownToken] {
-        let key = SourceCacheKey("\(kind)|\(registry.footnoteExcludedRanges)|" + registry.fingerprint + "\u{1F}" + sub)
+        // A joined string would transcode every bridged substring before
+        // we even know whether this block is already cached.
+        let key = BlockTokenKey(kind: kind, excluded: registry.footnoteExcludedRanges,
+                                extensions: SourceCacheKey(registry.fingerprint), source: SourceCacheKey(sub))
         blockTokenLock.lock()
         if let cached = blockTokenCache[key] {
             blockTokenLock.unlock()
@@ -205,9 +216,12 @@ extension MarkdownTokenizer {
         blockTokenLock.lock()
         if blockTokenCache[key] == nil {
             blockTokenCache[key] = computed
-            blockTokenOrder.append(key)
-            if blockTokenOrder.count > blockTokenCacheCap {
-                blockTokenCache[blockTokenOrder.removeFirst()] = nil
+            if blockTokenOrder.count < blockTokenCacheCap {
+                blockTokenOrder.append(key)
+            } else {
+                blockTokenCache[blockTokenOrder[nextToEvict]] = nil
+                blockTokenOrder[nextToEvict] = key
+                nextToEvict = (nextToEvict + 1) % blockTokenCacheCap
             }
         }
         blockTokenLock.unlock()

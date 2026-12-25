@@ -23,7 +23,7 @@
 import Foundation
 
 /// The block-level classification of a run of lines.
-enum BlockKind: Equatable {
+enum BlockKind: Hashable {
     case paragraph       // inline-bearing
     case heading         // single ATX line (`# …`), inline-bearing content
     case blockquote      // consecutive `>` lines, inline-bearing per line
