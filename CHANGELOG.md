@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Keep natural-width tables during a resize when they still fit. Build the inline grammar once per table and measure individual word widths only when cells need wrapping.
+
 - Use progressive height and the text insets during a staged open. Keep the final exact height, user scroll restoration and visible code controls.
 
 - Support explicit reference links, angle URLs and local heading navigation on request. Share heading IDs between HTML and the editor.

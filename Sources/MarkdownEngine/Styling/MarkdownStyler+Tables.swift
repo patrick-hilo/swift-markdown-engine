@@ -151,7 +151,7 @@ extension MarkdownStyler {
     /// that is not maths only costs a second cache entry per appearance, while
     /// a miss would leave black glyphs on a dark table.
     static func mayContainInlineLatex(_ source: String) -> Bool {
-        source.contains("$")
+        source.contains("$") || source.contains(#"\("#)
     }
 
     /// Cache key prefix for a measured layout.
@@ -386,7 +386,8 @@ extension MarkdownStyler {
     /// `<br>` → a real newline. A GFM row IS one source line, so `<br>` is the
     /// only in-cell line break the format has; without this it drew literally.
     static func expandCellLineBreaks(_ raw: String) -> String {
-        raw.replacingOccurrences(
+        guard raw.utf8.contains(60) else { return raw }
+        return raw.replacingOccurrences(
             of: #"<br\s*/?>"#,
             with: "\n",
             options: [.regularExpression, .caseInsensitive]
@@ -403,6 +404,27 @@ extension MarkdownStyler {
         latex: any LatexRenderer,
         extensions: [any MarkdownExtension] = []
     ) -> NSAttributedString {
+        formatCell(raw, baseFont: baseFont, header: header, theme: theme,
+                   codeBackgroundColor: codeBackgroundColor, latex: latex, grammar: CellGrammar(extensions))
+    }
+
+    /// Build the grammar once per table. In particular its fingerprint and
+    /// extension map are identical for the header and every body cell.
+    private struct CellGrammar {
+        let registry: ExtensionRegistry
+        let byID: [String: any MarkdownExtension]
+
+        init(_ extensions: [any MarkdownExtension]) {
+            registry = ExtensionRegistry(extensions: extensions)
+            var lookup: [String: any MarkdownExtension] = [:]
+            for ext in extensions { lookup[ext.id] = ext }
+            byID = lookup
+        }
+    }
+
+    private static func formatCell(_ raw: String, baseFont: NSFont, header: Bool,
+                                   theme: MarkdownEditorTheme, codeBackgroundColor: NSColor,
+                                   latex: any LatexRenderer, grammar: CellGrammar) -> NSAttributedString {
         let descriptor = baseFont.fontDescriptor
         let pointSize = baseFont.pointSize
         let codeFont = NSFont.monospacedSystemFont(ofSize: pointSize, weight: .regular)
@@ -410,17 +432,15 @@ extension MarkdownStyler {
             ? (NSFont(descriptor: descriptor.withSymbolicTraits(.bold), size: pointSize) ?? baseFont)
             : baseFont
         let out = NSMutableAttributedString()
-        var extensionsByID: [String: any MarkdownExtension] = [:]
-        for ext in extensions { extensionsByID[ext.id] = ext }
         // Substituted BEFORE inline parsing so the AST offsets index the same
         // string that gets drawn.
         let raw = expandCellLineBreaks(raw)
         appendInlineCell(
-            InlineParser.parse(raw, registry: ExtensionRegistry(extensions: extensions)),
+            InlineParser.parse(raw, registry: grammar.registry),
             in: raw as NSString, into: out,
             font: startFont, baseDescriptor: descriptor, pointSize: pointSize,
             codeFont: codeFont, theme: theme, codeBackgroundColor: codeBackgroundColor, latex: latex,
-            extensionsByID: extensionsByID
+            extensionsByID: grammar.byID
         )
         return out
     }
@@ -561,22 +581,13 @@ extension MarkdownStyler {
         let minColumnContentWidth: CGFloat = 16
 
         // Pre-format every cell so width measurement and drawing share one NSAttributedString.
-        let headerCells = table.header.map {
-            formattedCellString(
-                $0, baseFont: baseFont, header: true, theme: theme,
-                codeBackgroundColor: codeBackgroundColor, latex: latex,
-                extensions: extensions
-            )
+        let grammar = CellGrammar(extensions)
+        func formatted(_ string: String, header: Bool) -> NSAttributedString {
+            formatCell(string, baseFont: baseFont, header: header, theme: theme,
+                       codeBackgroundColor: codeBackgroundColor, latex: latex, grammar: grammar)
         }
-        let bodyCells = table.rows.map { row in
-            row.map {
-                formattedCellString(
-                    $0, baseFont: baseFont, header: false, theme: theme,
-                    codeBackgroundColor: codeBackgroundColor, latex: latex,
-                    extensions: extensions
-                )
-            }
-        }
+        let headerCells = table.header.map { formatted($0, header: true) }
+        let bodyCells = table.rows.map { $0.map { formatted($0, header: false) } }
 
         // CSS automatic table layout (W3C 17.5.2.2), which is what browser-based
         // editors like Obsidian get for free: each column has a MAXIMUM width
@@ -606,8 +617,6 @@ extension MarkdownStyler {
             }
             return widest
         }
-        var maxWidths = [CGFloat](repeating: minColumnContentWidth, count: columnCount)
-        var minWidths = [CGFloat](repeating: minColumnContentWidth, count: columnCount)
         // `size()` lays a cell out as ONE line, so a cell broken by `<br>`
         // would report the sum of its lines as its natural width.
         func naturalWidth(_ cell: NSAttributedString) -> CGFloat {
@@ -617,18 +626,18 @@ extension MarkdownStyler {
                 options: [.usesLineFragmentOrigin]
             ).width)
         }
-        func considerCell(_ cell: NSAttributedString, col: Int) {
-            maxWidths[col] = max(maxWidths[col], naturalWidth(cell))
-            minWidths[col] = max(minWidths[col], widestUnbreakableSegment(cell))
-        }
-        for (i, cell) in headerCells.enumerated() where i < columnCount {
-            considerCell(cell, col: i)
-        }
-        for row in bodyCells {
-            for (i, cell) in row.enumerated() where i < columnCount {
-                considerCell(cell, col: i)
+        func columnMaxima(_ measure: (NSAttributedString) -> CGFloat) -> [CGFloat] {
+            var widths = [CGFloat](repeating: minColumnContentWidth, count: columnCount)
+            func visit(_ row: [NSAttributedString]) {
+                for (i, cell) in row.enumerated() where i < columnCount {
+                    widths[i] = max(widths[i], measure(cell))
+                }
             }
+            visit(headerCells)
+            for row in bodyCells { visit(row) }
+            return widths
         }
+        let maxWidths = columnMaxima(naturalWidth)
 
         // Distribute the available width:
         // - everything fits on one line → natural (maximum) widths;
@@ -642,9 +651,11 @@ extension MarkdownStyler {
             + CGFloat(columnCount + 1) * borderWidth
         let contentAvailable = availableWidth - chrome
         let sumMax = maxWidths.reduce(0, +)
-        let sumMin = minWidths.reduce(0, +)
         var columnWidths = maxWidths
         if contentAvailable > 0, sumMax > contentAvailable {
+            // Only a table that wraps needs a second pass over every word.
+            let minWidths = columnMaxima(widestUnbreakableSegment)
+            let sumMin = minWidths.reduce(0, +)
             if sumMin >= contentAvailable {
                 columnWidths = minWidths
             } else {
@@ -704,6 +715,7 @@ extension MarkdownStyler {
             alignments: table.alignments,
             headerCells: headerCells,
             bodyCells: bodyCells,
+            usesNaturalWidths: columnWidths == maxWidths,
             mutedText: theme.mutedText
         )
     }

@@ -40,6 +40,7 @@ final class TableLayout: NSObject {
     let alignments: [MarkdownStyler.TableAlignment]
     let headerCells: [NSAttributedString]
     let bodyCells: [[NSAttributedString]]
+    let usesNaturalWidths: Bool
 
     /// Kept dynamic on purpose: border and header fill are derived from this
     /// at draw time, so an appearance change repaints correctly without a
@@ -67,6 +68,7 @@ final class TableLayout: NSObject {
         alignments: [MarkdownStyler.TableAlignment],
         headerCells: [NSAttributedString],
         bodyCells: [[NSAttributedString]],
+        usesNaturalWidths: Bool = false,
         mutedText: NSColor
     ) {
         self.columnWidths = columnWidths
@@ -77,6 +79,7 @@ final class TableLayout: NSObject {
         self.alignments = alignments
         self.headerCells = headerCells
         self.bodyCells = bodyCells
+        self.usesNaturalWidths = usesNaturalWidths
         self.mutedText = mutedText
     }
 

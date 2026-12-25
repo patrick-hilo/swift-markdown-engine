@@ -58,6 +58,27 @@ struct TableCellEditorTests {
         func close() { view.endTableCellEditing(); window.orderOut(nil) }
     }
 
+    @Test func windowResizeKeepsAnUnwrappedLayoutUntilTheTableStopsFitting() throws {
+        let source = "Lead.\n\n| Head | Width |\n|---|---|\n| Some words to wrap when space runs out | right |\n\nEnd."
+        let h = try Harness(source)
+        defer { h.close() }
+        func layout() throws -> TableLayout {
+            try #require(h.view.textStorage?.attribute(.tableLayout, at: h.tableStart, effectiveRange: nil) as? TableLayout)
+        }
+        let initial = try layout()
+        h.view.centerReadingColumn(forClipWidth: 700)
+        h.view.restyleTableParagraphsForWidthChange()
+        let settled = try layout()
+        #expect(initial === settled)
+        h.view.centerReadingColumn(forClipWidth: 240)
+        h.view.restyleTableParagraphsForWidthChange()
+        let narrow = try layout()
+        #expect(narrow !== settled)
+        #expect(narrow.size.height > settled.size.height)
+        #expect(narrow.size.width < settled.size.width)
+        #expect(h.view.string == source)
+    }
+
     @Test func commandReadsSelectionWithoutOpeningFieldOrChangingText() throws {
         let h = try Harness()
         defer { h.close() }

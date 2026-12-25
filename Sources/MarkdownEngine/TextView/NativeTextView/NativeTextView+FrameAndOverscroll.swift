@@ -445,8 +445,19 @@ extension NativeTextView {
         var ranges: [NSRange] = []
         var seen: Set<String> = []
         let fullRange = NSRange(location: 0, length: storage.length)
+        let width = tableAvailableWidth
         storage.enumerateAttribute(.scrollableBlockFullRange, in: fullRange, options: []) { value, anchor, _ in
-            guard value != nil, let r = storage.currentBlockRange(at: anchor.location) else { return }
+            guard value != nil else { return }
+            // A natural table still fitting the new width keeps its live
+            // layout. No cache lookup, text mutation or line invalidation
+            // is necessary. A scroller must be remeasured even when the
+            // new width can now fit the table: it needs to disappear.
+            if let layout = storage.attribute(.tableLayout, at: anchor.location, effectiveRange: nil) as? TableLayout,
+               layout.usesNaturalWidths, layout.size.width <= width,
+               storage.attribute(.scrollableBlockSourceID, at: anchor.location, effectiveRange: nil) == nil {
+                return
+            }
+            guard let r = storage.currentBlockRange(at: anchor.location) else { return }
             let key = "\(r.location):\(r.length)"
             if seen.insert(key).inserted { ranges.append(r) }
         }
