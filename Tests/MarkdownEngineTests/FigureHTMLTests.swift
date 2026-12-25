@@ -70,6 +70,24 @@ struct FigureHTMLTests {
         #expect(!ordinary.contains("inline-image"))
     }
 
+    @Test func inlineSizeDoesNotDependOnCSSOrChangeBlockImages() {
+        let options = MarkdownHTMLRenderer.Destinations(sizedInlineImage: { path in
+            switch path {
+            case "banner": .init(source: "a&b", size: .width(96))
+            case "icon": .init(source: "tiny", size: .height(16))
+            case "unknown": .init(source: "plain", size: .width(-1))
+            default: nil
+            }
+        })
+        let md = "Text [![A](banner)](#next) ![B](icon) ![C](unknown) ![alt](missing)\n\n![D](banner)"
+        let html = MarkdownHTMLRenderer.html(from: md, destinations: options, inlineStyles: false)
+        #expect(html.contains(#"<img class="inline-image" width="96" src="a&amp;b" alt="A">"#))
+        #expect(html.contains(#"<img class="inline-image" height="16" src="tiny" alt="B">"#))
+        #expect(html.contains(#"<img class="inline-image" src="plain" alt="C"> alt"#))
+        #expect(html.hasSuffix(#"<p><img src="banner" alt="D"></p>"#))
+        #expect(!html.contains("style="))
+    }
+
     @Test func damagedImagesDoNotHideReadableSource() {
         let md = "Text $a+b$"
         for (png, width, descent) in [(Data([1, 2, 3]), 100, 4),

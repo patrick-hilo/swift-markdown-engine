@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Allow a host to bound an inline image by width or height for output formats without CSS. Existing URL-only callers keep intrinsic sizing.
+
 - Refine the scroll extent after a major reflow when short leading paragraphs give way to long lines. Keep the existing limit of three passes.
 
 - Expose readable plain text, literal code and table selections, and HTML without inline presentation for explicit copy and export commands.

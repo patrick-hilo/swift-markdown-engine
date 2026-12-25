@@ -35,12 +35,25 @@ public enum MarkdownHTMLRenderer {
         }
     }
 
+    /// One dimension is enough for consumers that cannot apply a stylesheet.
+    /// The other dimension follows the intrinsic aspect ratio.
+    public struct InlineImage: Sendable {
+        public enum Size: Sendable { case intrinsic, width(Int), height(Int) }
+        public let source: String
+        public let size: Size
+
+        public init(source: String, size: Size = .intrinsic) {
+            self.source = source
+            self.size = size
+        }
+    }
+
     /// An export can embed local raster resources or omit a destination.
     /// When a destination is omitted its label still appears as text.
     public struct Destinations {
         let link: (String) -> String?
         let image: (String) -> String?
-        let inlineImage: ((String) -> String?)?
+        let inlineImage: ((String) -> InlineImage?)?
         let figure: ((Figure) -> FigureImage?)?
 
         public init(link: @escaping (String) -> String? = { $0 },
@@ -49,7 +62,19 @@ public enum MarkdownHTMLRenderer {
                     figure: ((Figure) -> FigureImage?)? = nil) {
             self.link = link
             self.image = image
-            self.inlineImage = inlineImage
+            self.inlineImage = inlineImage.map { load in
+                { path in load(path).map { InlineImage(source: $0) } }
+            }
+            self.figure = figure
+        }
+
+        public init(link: @escaping (String) -> String? = { $0 },
+                    image: @escaping (String) -> String? = { $0 },
+                    sizedInlineImage: @escaping (String) -> InlineImage?,
+                    figure: ((Figure) -> FigureImage?)? = nil) {
+            self.link = link
+            self.image = image
+            self.inlineImage = sizedInlineImage
             self.figure = figure
         }
     }
@@ -483,12 +508,17 @@ public enum MarkdownHTMLRenderer {
 
     private static func imageHTML(raw: String, alt: String, env: Env) -> String {
         let small = env.imageParagraph ? nil : env.destinations.inlineImage
-        let image = small ?? env.destinations.image
-        guard let value = image(raw) else {
-            return escape(alt.isEmpty ? "[Image]" : alt)
+        let image: InlineImage?
+        if let small { image = small(raw) }
+        else { image = env.destinations.image(raw).map { InlineImage(source: $0) } }
+        guard let image else { return escape(alt.isEmpty ? "[Image]" : alt) }
+        var attributes = small == nil ? "" : " class=\"inline-image\""
+        switch image.size {
+        case .width(let w) where w > 0: attributes += " width=\"\(w)\""
+        case .height(let h) where h > 0: attributes += " height=\"\(h)\""
+        default: break
         }
-        let style = small == nil ? "" : " class=\"inline-image\""
-        return "<img\(style) src=\"\(escape(value))\" alt=\"\(escape(alt))\">"
+        return "<img\(attributes) src=\"\(escape(image.source))\" alt=\"\(escape(alt))\">"
     }
 
     // MARK: - Autolinking
