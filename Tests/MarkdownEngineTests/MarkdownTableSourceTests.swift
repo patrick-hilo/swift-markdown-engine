@@ -1,3 +1,4 @@
+import Foundation
 import MarkdownEngine
 import Testing
 
@@ -8,6 +9,12 @@ struct MarkdownTableSourceTests {
         }
         #expect(MarkdownTableSource.columnCount(inRow: "| `a|b | 3 |") == 3)
         #expect(MarkdownTableSource.columnCount(inRow: "| a\\\\|b | 3 |") == 3)
+    }
+
+    @Test func returnsRawRangesIncludingCellPaddingInUTF16() {
+        let row = "   | 🖊️ | `a|b`|x\\|y||  "
+        let cells = MarkdownTableSource.cellRanges(inRow: row)
+        #expect(cells.map { (row as NSString).substring(with: $0) } == [" 🖊️ ", " `a|b`", "x\\|y", ""])
     }
 
     @Test func encodesCellValuesWithoutAddingRowsOrColumns() {

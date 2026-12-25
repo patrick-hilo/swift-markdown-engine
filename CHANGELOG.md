@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Give hosts the active table cell and its untrimmed source ranges for structural edits. Allow reopening the target cell without emulating a click.
+
 - Expose the cell text encoder and row scanner for host commands that replace rendered table matches.
 
 - Pass the parsed footnote exclusions to the styler. Shift the ranges for local word edits and rescan when syntax could change.

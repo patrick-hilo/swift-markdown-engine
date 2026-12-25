@@ -58,6 +58,38 @@ struct TableCellEditorTests {
         func close() { view.endTableCellEditing(); window.orderOut(nil) }
     }
 
+    @Test func commandReadsSelectionWithoutOpeningFieldOrChangingText() throws {
+        let h = try Harness()
+        defer { h.close() }
+        let source = h.view.string
+        h.window.makeFirstResponder(h.view)
+        #expect(h.view.tableCommandTarget == nil)
+        let range = (source as NSString).range(of: "other")
+        h.view.setSelectedRange(range)
+        let target = try #require(h.view.tableCommandTarget)
+        #expect(target.row == 1 && target.column == 1)
+        #expect(target.rowCount == 2 && target.columnCount == 2)
+        #expect(target.range.location == h.tableStart)
+        #expect(h.view.tableCellEditor == nil)
+        #expect(h.view.selectedRange() == range)
+        #expect(!h.view.openTableCell(at: -1, row: 0, column: 0))
+        #expect(!h.view.openTableCell(at: target.range.location, row: 2, column: 0))
+        #expect(h.view.openTableCell(at: target.range.location, row: 0, column: 0))
+        let header = try #require(h.view.tableCommandTarget)
+        #expect(header.row == 0 && header.column == 0)
+        #expect(header.range == target.range)
+        let field = try #require(h.view.tableCellEditor)
+        field.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0), replacementRange: field.selectedRange())
+        #expect(h.view.tableCommandTarget == nil)
+        h.view.endTableCommandEditing()
+        #expect(h.view.tableCellEditor === field)
+        #expect(h.view.string == source)
+        field.unmarkText()
+        h.view.endTableCommandEditing()
+        #expect(h.window.firstResponder === h.view)
+        #expect(h.view.tableCellEditor == nil)
+    }
+
     @Test func tabVisitsCellsWithoutChangingOtherValuesAndEscapeStaysLocal() throws {
         let h = try Harness("Intro.\n\n| A | B |\n|---|---|\n| `a|b` | 3 |\n| x | 4 |\n\nTail.")
         defer { h.close() }

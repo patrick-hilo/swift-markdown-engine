@@ -138,15 +138,26 @@ extension NativeTextView {
     /// Keyboard input at the document caret enters that cell instead of editing hidden delimiters.
     func beginTableCellEditingForSelection(includingEnd: Bool = false) -> Bool {
         let selection = selectedRange()
+        guard let target = selectedTableCell(includingEnd: includingEnd) else { return false }
+        let local = selection.location - target.table.range.location
+        guard focusTableCell(in: target.table, row: target.row, column: target.column), let field = tableCellEditor else { return false }
+        let start = min(max(0, local - target.source.range.location), (field.string as NSString).length)
+        field.setSelectedRange(NSRange(location: start, length: selection.length))
+        return true
+    }
+
+    func selectedTableCell(includingEnd: Bool) -> (table: RenderedTable, row: Int, column: Int, source: TableCellSource)? {
+        let selection = selectedRange()
         guard configuration.editsTableCells, !configuration.rawSourceMode,
               selection.location != NSNotFound,
               let coordinator = delegate as? NativeTextViewCoordinator,
-              let parsed = coordinator.cachedParsedDocument else { return false }
+              let parsed = coordinator.cachedParsedDocument else { return nil }
         let nearby = MarkdownStyler.scopedSlice(parsed.classified.table, lo: max(0, selection.location - 1), hi: selection.location + 1)
         guard let token = nearby.first(where: {
             selection.location >= $0.1.range.location &&
                 (selection.location < NSMaxRange($0.1.range) || (includingEnd && selection.location == NSMaxRange($0.1.range)))
-        })?.1, let table = renderedTable(at: token.range.location) else { return false }
+        })?.1, let table = renderedTable(at: token.range.location) else { return nil }
+        guard NSMaxRange(table.range) <= (string as NSString).length else { return nil }
         let text = (string as NSString).substring(with: table.range)
         var closest: (row: Int, column: Int, source: TableCellSource, distance: Int)?
         let local = selection.location - table.range.location
@@ -156,7 +167,7 @@ extension NativeTextView {
         let line = ns.substring(to: lineStart).components(separatedBy: .newlines)
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
         let row = max(0, line - 1)
-        guard let sourceRow = TableSourceRow.rows(in: text, only: row).first else { return false }
+        guard let sourceRow = TableSourceRow.rows(in: text, only: row).first else { return nil }
         for column in 0..<table.layout.columnCount {
             guard let source = sourceRow.cell(column) else { continue }
             if selection.length > 0 && (local < source.range.location || local + selection.length > NSMaxRange(source.range)) {
@@ -165,11 +176,8 @@ extension NativeTextView {
             let distance = max(source.range.location - local, local - NSMaxRange(source.range), 0)
             if distance < (closest?.distance ?? .max) { closest = (row, column, source, distance) }
         }
-        guard let target = closest else { return false }
-        guard focusTableCell(in: table, row: target.row, column: target.column), let field = tableCellEditor else { return false }
-        let start = min(max(0, local - target.source.range.location), (field.string as NSString).length)
-        field.setSelectedRange(NSRange(location: start, length: selection.length))
-        return true
+        guard let target = closest else { return nil }
+        return (table, target.row, target.column, target.source)
     }
 
     /// Keep the native cell field and document undo history when tabbing. At
@@ -193,7 +201,7 @@ extension NativeTextView {
         setSelectedRange(NSRange(location: boundary, length: 0))
     }
 
-    private func focusTableCell(in table: RenderedTable, row: Int, column: Int) -> Bool {
+    func focusTableCell(in table: RenderedTable, row: Int, column: Int) -> Bool {
         guard (0..<table.layout.columnCount).contains(column) else { return false }
         if let id = table.sourceID {
             let left = table.layout.columnLeft[column]
