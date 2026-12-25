@@ -16,6 +16,19 @@ import Foundation
 
 public enum MarkdownHTMLRenderer {
 
+    /// An export can embed local raster resources or omit a destination.
+    /// When a destination is omitted its label still appears as text.
+    public struct Destinations {
+        let link: (String) -> String?
+        let image: (String) -> String?
+
+        public init(link: @escaping (String) -> String? = { $0 },
+                    image: @escaping (String) -> String? = { $0 }) {
+            self.link = link
+            self.image = image
+        }
+    }
+
     /// Render `markdown` to an HTML fragment (block elements joined by newlines).
     /// `extensions` render their spans (e.g. `<mark>` for highlight); an
     /// unregistered extension's syntax stays literal text.
@@ -23,7 +36,8 @@ public enum MarkdownHTMLRenderer {
         from markdown: String,
         extensions: [any MarkdownExtension] = [],
         directives: [any MarkdownDirective] = [],
-        directiveSettings: DirectiveRegistrySettings = .default
+        directiveSettings: DirectiveRegistrySettings = .default,
+        destinations: Destinations = .init()
     ) -> String {
         let ns = markdown as NSString
         let env = Env(registry: ExtensionRegistry(
@@ -39,7 +53,7 @@ public enum MarkdownHTMLRenderer {
                           var out: [String: any MarkdownDirective] = [:]
                           for directive in directives { out[directive.id] = directive }
                           return out
-                      }())
+                      }(), destinations: destinations)
         let blocks = DocumentAST.parse(markdown, registry: env.registry)
         let pieces = blocks.compactMap { block(for: $0, ns: ns, env: env) }
         return pieces.joined(separator: "\n")
@@ -50,6 +64,7 @@ public enum MarkdownHTMLRenderer {
         let registry: ExtensionRegistry
         let byID: [String: any MarkdownExtension]
         var directivesByID: [String: any MarkdownDirective] = [:]
+        var destinations: Destinations = .init()
         static let empty = Env(registry: .empty, byID: [:])
 
         /// The directive behind an AST node id, or nil when the node is an
@@ -101,7 +116,7 @@ public enum MarkdownHTMLRenderer {
             return "<pre>\(escape(ns.substring(with: range).trimmingCharacters(in: .newlines)))</pre>"
 
         case .table(let range):
-            return renderTable(range: range, ns: ns)
+            return renderTable(range: range, ns: ns, env: env)
 
         case .thematicBreak:
             return "<hr>"
@@ -236,15 +251,25 @@ public enum MarkdownHTMLRenderer {
         return "<pre><code>\(escaped)</code></pre>"
     }
 
-    private static func renderTable(range: NSRange, ns: NSString) -> String {
+    private static func renderTable(range: NSRange, ns: NSString, env: Env) -> String {
         let raw = ns.substring(with: range)
         guard let parsed = MarkdownStyler.parseTableSource(raw) else {
             return "<pre>\(escape(raw.trimmingCharacters(in: .newlines)))</pre>"
         }
-        let head = parsed.header.map { "<th>\(escape($0))</th>" }.joined()
-        let body = parsed.rows.map { row in
-            "<tr>" + row.map { "<td>\(escape($0))</td>" }.joined() + "</tr>"
-        }.joined()
+        func cells(_ row: [String], tag: String) -> String {
+            row.enumerated().map { index, text in
+                let content = renderInlines(InlineParser.parse(text, registry: env.registry), ns: text as NSString, env: env)
+                let align: String
+                switch parsed.alignments[index] {
+                case .left: align = ""
+                case .center: align = " style=\"text-align:center\""
+                case .right: align = " style=\"text-align:right\""
+                }
+                return "<\(tag)\(align)>\(content)</\(tag)>"
+            }.joined()
+        }
+        let head = cells(parsed.header, tag: "th")
+        let body = parsed.rows.map { "<tr>" + cells($0, tag: "td") + "</tr>" }.joined()
         return "<table><thead><tr>\(head)</tr></thead><tbody>\(body)</tbody></table>"
     }
 
@@ -262,7 +287,7 @@ public enum MarkdownHTMLRenderer {
         switch node {
         case .text(let r):
             let s = ns.substring(with: r)
-            return linkable ? escapeAndAutolink(s) : escape(s)
+            return linkable ? escapeAndAutolink(s, destinations: env.destinations) : escape(s)
 
         case .code(_, let content):
             return "<code>\(escape(ns.substring(with: content)))</code>"
@@ -276,17 +301,20 @@ public enum MarkdownHTMLRenderer {
             }
 
         case .link(_, _, let url, _, let children):
-            return "<a href=\"\(escape(ns.substring(with: url)))\">\(renderInlines(children, ns: ns, env: env, linkable: false))</a>"
+            let label = renderInlines(children, ns: ns, env: env, linkable: false)
+            let raw = ns.substring(with: url)
+            guard let href = env.destinations.link(raw) else { return label }
+            return "<a href=\"\(escape(href))\">\(label)</a>"
 
         case .image(_, let alt, let url, _):
-            return "<img src=\"\(escape(ns.substring(with: url)))\" alt=\"\(escape(ns.substring(with: alt)))\">"
+            return imageHTML(raw: ns.substring(with: url), alt: ns.substring(with: alt), env: env)
 
         case .wikiLink(_, let name, _, _):
             return escape(ns.substring(with: name))
 
         case .imageEmbed(_, let target, _):
-            let t = escape(ns.substring(with: target))
-            return "<img src=\"\(t)\" alt=\"\(t)\">"
+            let raw = ns.substring(with: target)
+            return imageHTML(raw: raw, alt: raw, env: env)
 
         case .ext(let node):
             // A self-contained directive has no body; a container's body is
@@ -315,6 +343,13 @@ public enum MarkdownHTMLRenderer {
         }
     }
 
+    private static func imageHTML(raw: String, alt: String, env: Env) -> String {
+        guard let value = env.destinations.image(raw) else {
+            return escape(alt.isEmpty ? "[Image]" : alt)
+        }
+        return "<img src=\"\(escape(value))\" alt=\"\(escape(alt))\">"
+    }
+
     // MARK: - Autolinking
 
     // Built once: rebuilding the detector per render is the styler's documented
@@ -328,7 +363,7 @@ public enum MarkdownHTMLRenderer {
     /// URL that is clickable in the editor pastes as dead text. Code spans
     /// never reach this path (they are their own inline node), matching the
     /// styler's in-code exclusion.
-    private static func escapeAndAutolink(_ s: String) -> String {
+    private static func escapeAndAutolink(_ s: String, destinations: Destinations) -> String {
         guard let detector = autoLinkDetector else { return escape(s) }
         let ns = s as NSString
         let matches = detector.matches(in: s, range: NSRange(location: 0, length: ns.length))
@@ -337,9 +372,9 @@ public enum MarkdownHTMLRenderer {
         var out = ""
         var cursor = 0
         for match in matches {
-            guard let url = match.url else { continue }
+            guard let url = match.url, let href = destinations.link(url.absoluteString) else { continue }
             out += escape(ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor)))
-            out += "<a href=\"\(escape(url.absoluteString))\">\(escape(ns.substring(with: match.range)))</a>"
+            out += "<a href=\"\(escape(href))\">\(escape(ns.substring(with: match.range)))</a>"
             cursor = NSMaxRange(match.range)
         }
         out += escape(ns.substring(from: cursor))

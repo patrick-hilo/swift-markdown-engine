@@ -64,6 +64,37 @@ struct MarkdownHTMLRendererTests {
         #expect(html("---").contains("<hr"))
     }
 
+    @Test("Export preserves table cells and applies the same destination policy inside them")
+    func tableAndMediaExport() {
+        let options = MarkdownHTMLRenderer.Destinations(
+            link: { $0.hasPrefix("#") ? $0 : nil },
+            image: { $0 == "local.png" ? "data:image/png;base64,abc" : nil }
+        )
+        let source = """
+        | **Head** | Total |
+        | --- | ---: |
+        | `a|b` | 3 |
+        | [![label](local.png)](#here) | 4 |
+
+        ![alt](https://example.invalid/x)
+
+        [text](javascript:demo)
+
+        Contact user@example.org.
+        """
+        let rendered = MarkdownHTMLRenderer.html(from: source, destinations: options)
+        #expect(rendered.contains("<th><strong>Head</strong></th>"))
+        #expect(rendered.contains("<td><code>a|b</code></td>"))
+        #expect(rendered.contains(">3</td>"))
+        #expect(rendered.contains("href=\"#here\"><img src=\"data:image/png;base64,abc\""))
+        #expect(!rendered.contains("javascript:"))
+        #expect(!rendered.contains("example.invalid"))
+        #expect(rendered.contains("alt"))
+        #expect(rendered.contains("text"))
+        #expect(rendered.contains("user@example.org"))
+        #expect(!rendered.contains("mailto:"))
+    }
+
     @Test("GFM table")
     func table() {
         let md = "| A | B |\n| --- | --- |\n| 1 | 2 |"
@@ -86,8 +117,12 @@ struct MarkdownHTMLRendererTests {
             == "<p><a href=\"https://example.com\">https://example.com</a></p>")
         #expect(html("see https://example.com/a?b=1&c=2 now")
             == "<p>see <a href=\"https://example.com/a?b=1&amp;c=2\">https://example.com/a?b=1&amp;c=2</a> now</p>")
-        #expect(html("www.example.com")
-            == "<p><a href=\"http://www.example.com\">www.example.com</a></p>")
+        // NSDataDetector chooses the scheme. Newer macOS uses HTTPS.
+        let bare = "www.example.com"
+        let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+        let href = detector?.firstMatch(in: bare, range: NSRange(location: 0, length: bare.utf16.count))?.url
+        #expect(href?.host == bare)
+        #expect(html(bare) == "<p><a href=\"\(href?.absoluteString ?? "")\">www.example.com</a></p>")
         #expect(html("mail me@example.com")
             == "<p>mail <a href=\"mailto:me@example.com\">me@example.com</a></p>")
     }
