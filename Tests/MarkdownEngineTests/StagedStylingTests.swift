@@ -119,6 +119,77 @@ private func fontSize(_ storage: NSTextStorage, at location: Int) -> CGFloat {
 @Suite("Staged styling of a large document", .serialized)
 struct StagedStylingTests {
 
+    @Test func layoutSamplesKeepLongLinesButBoundNearbyParagraphs() {
+        let sparse = String(repeating: "Prose and 👩‍💻 more words. ", count: 950) as NSString
+        let full = NativeTextView.layoutSample(in: sparse, around: 10_000, margin: 8_000, paragraphs: 128)
+        #expect(full == NSRange(location: 2_000, length: 16_000))
+        let empty = NativeTextView.layoutSample(in: "", around: 0, margin: 8_000, paragraphs: 128)
+        #expect(empty == NSRange(location: 0, length: 0))
+        for separator in ["\n", "\r", "\r\n", "\u{2029}"] {
+            let item = "## 用語 📎" + separator
+            let count = item.utf16.count
+            let text = String(repeating: item, count: 4_000) as NSString
+            let head = NativeTextView.layoutSample(in: text, around: 0, margin: 24_000, paragraphs: 256)
+            #expect(head == NSRange(location: 0, length: 256 * count))
+            let mid = NativeTextView.layoutSample(in: text, around: 2_000 * count + 3, margin: 8_000, paragraphs: 128)
+            #expect(text.substring(with: mid) == String(repeating: item, count: 255))
+            #expect(NSLocationInRange(2_000 * count + 3, mid))
+            let last = NativeTextView.layoutSample(in: text, around: text.length - 1, margin: 8_000, paragraphs: 128)
+            #expect(NSMaxRange(last) == text.length)
+            #expect(last.length <= count * 128)
+        }
+    }
+
+    @Test func denseChunksLimitOnlyOptedInParagraphsAndKeepWholeBlocks() throws {
+        let blocks = (0..<32_000).map { Block(kind: .paragraph, range: NSRange(location: $0 * 10, length: 10)) }
+        let ordinary = try #require(NativeTextViewCoordinator.stagedStylingPlan(blocks: blocks, length: 320_000))
+        let limited = try #require(NativeTextViewCoordinator.stagedStylingPlan(blocks: blocks, length: 320_000, viewport: true))
+        #expect(ordinary.initial == limited.initial)
+        #expect(ordinary.pending.first?.length == 32_000)
+        #expect(limited.pending.count > ordinary.pending.count)
+        #expect(limited.pending.allSatisfy { $0.length <= 4_800 && NSMaxRange($0).isMultiple(of: 10) })
+        let rebuilt = NativeTextViewCoordinator.stagedChunks(blocks: blocks, from: NSMaxRange(limited.initial),
+                                                            length: 320_000, viewport: true)
+        #expect(rebuilt == limited.pending)
+    }
+
+    @Test func denseOutlineKeepsSlicesSmallAndRevealsTheCorrectHeading() async throws {
+        let (coordinator, view, scroll) = makeEditor()
+        view.configuration.usesViewportLayoutForLargeDocuments = true
+        coordinator.configuration = view.configuration
+        let unit = "## Heading\n\nA **small** point.\n\n- [ ] first\n- item\n\n"
+        let text = String(repeating: unit, count: 6_000)
+        let token = (unit as NSString).length
+        coordinator.rebuildTextStorageAndStyle(view, from: text)
+        view.recalcOverscroll(for: scroll, debugTag: "open")
+        let storage = try #require(view.textStorage)
+        try #require(view.usesViewportLayout && coordinator.stagedStylingActive)
+        let pending = coordinator.stagedStylingPending
+        #expect(pending.allSatisfy { $0.length <= 16_000 })
+        #expect(pending.last.map(NSMaxRange) == storage.length)
+        #expect(zip(pending, pending.dropFirst()).allSatisfy { NSMaxRange($0.0) == $0.1.location })
+        let selection = view.selectedRange()
+        let at = token * 5_400 + 3
+        let plain = fontSize(storage, at: at)
+        view.scrollRangeToVisible(NSRange(location: at, length: 7))
+        #expect(fontSize(storage, at: at) > plain)
+        #expect(view.selectedRange() == selection)
+        #expect(fontSize(storage, at: token * 3_000 + 3) == plain)
+        await pump(coordinator)
+        #expect(!coordinator.stagedStylingActive)
+        for i in [0, 465, 782, 3_000, 5_400, 5_999] {
+            #expect(fontSize(storage, at: token * i + 3) > plain)
+            #expect(fontSize(storage, at: token * i + 13) == plain)
+        }
+        let manager = try #require(view.textLayoutManager)
+        let location = try #require(manager.textContentManager?.location(manager.documentRange.location, offsetBy: at))
+        let fragment = try #require(manager.textLayoutFragment(for: location))
+        manager.ensureLayout(for: fragment.rangeInElement)
+        #expect(fragment.layoutFragmentFrame.offsetBy(dx: 0, dy: view.textContainerOrigin.y).intersects(view.visibleRect))
+        #expect(view.selectedRange() == selection)
+        #expect(storage.string == text)
+    }
+
     @Test func earlyRevealStylesTheDestinationWithoutMovingTheSelection() async throws {
         let (coordinator, view, scroll) = makeEditor()
         view.configuration.usesViewportLayoutForLargeDocuments = true

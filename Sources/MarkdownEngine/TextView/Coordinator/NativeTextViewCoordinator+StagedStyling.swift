@@ -36,31 +36,40 @@ extension NativeTextViewCoordinator {
 
     /// Cuts the document at block ends into the synchronous head and the chunks
     /// that follow; nil when the document is short enough for a single pass.
-    static func stagedStylingPlan(blocks: [Block], length: Int) -> StagedStylingPlan? {
+    static func stagedStylingPlan(blocks: [Block], length: Int, viewport: Bool = false) -> StagedStylingPlan? {
         guard length > stagedStylingInitialLength else { return nil }
-        let cuts = chunkCuts(blocks: blocks, from: 0, length: length, firstTarget: stagedStylingInitialLength)
+        let cuts = chunkCuts(blocks: blocks, from: 0, length: length, firstTarget: stagedStylingInitialLength,
+                             viewport: viewport, includesHead: true)
         guard cuts.count >= 2 else { return nil }
         let initial = NSRange(location: 0, length: cuts[0])
         return StagedStylingPlan(initial: initial, pending: ranges(between: cuts))
     }
 
     /// Block-aligned chunks covering `start ..< length`.
-    static func stagedChunks(blocks: [Block], from start: Int, length: Int) -> [NSRange] {
+    static func stagedChunks(blocks: [Block], from start: Int, length: Int, viewport: Bool = false) -> [NSRange] {
         guard start < length else { return [] }
-        let cuts = chunkCuts(blocks: blocks, from: start, length: length, firstTarget: start + stagedStylingChunkLength)
+        let cuts = chunkCuts(blocks: blocks, from: start, length: length, firstTarget: start + stagedStylingChunkLength,
+                             viewport: viewport, includesHead: false)
         return ranges(between: [start] + cuts)
     }
 
     /// Block ends at or past each chunk target, always ending with `length`.
-    private static func chunkCuts(blocks: [Block], from start: Int, length: Int, firstTarget: Int) -> [Int] {
+    private static func chunkCuts(blocks: [Block], from start: Int, length: Int, firstTarget: Int,
+                                  viewport: Bool, includesHead: Bool) -> [Int] {
         var cuts: [Int] = []
         var target = firstTarget
+        var count = 0
         for block in blocks {
             let end = NSMaxRange(block.range)
             guard end > start else { continue }
-            if end >= target, end < length {
+            count += 1
+            // A dense outline can have thousands of blocks in 32k characters.
+            // Keep the initial reveal boundary, then cap work per runloop turn.
+            let dense = viewport && count >= 480 && (!includesHead || !cuts.isEmpty)
+            if (end >= target || dense), end < length {
                 cuts.append(end)
                 target = end + stagedStylingChunkLength
+                count = 0
             }
         }
         cuts.append(length)
@@ -91,9 +100,7 @@ extension NativeTextViewCoordinator {
             // Seed a conservative scroll range without visiting the last
             // fragment. After the first turn the measured head takes over.
             let length = native.textStorage?.length ?? 0
-            native.usesViewportLayout = native.configuration.usesViewportLayoutForLargeDocuments
-                && native.configuration.heightBehavior == .scrolls
-                && length >= NativeTextView.viewportThreshold
+            native.usesViewportLayout = native.wantsViewportLayout(length: length)
             native.viewportLength = length
             let font = native.baseFont
             let width = max(native.textContainer?.size.width ?? 0, 240)
@@ -213,6 +220,11 @@ extension NativeTextViewCoordinator {
         }
         // A newly measured head changes the height estimate. Resolve the
         // visible elements in that coordinate system before testing the target.
+        // Bounds notifications while TextKit revises its estimate can refer to
+        // unrelated paragraphs. Only a genuine scroll should pull those forward.
+        let wasKeeping = isKeepingViewportAnchor
+        isKeepingViewportAnchor = true
+        defer { isKeepingViewportAnchor = wasKeeping }
         native.textLayoutManager?.textViewportLayoutController.layoutViewport()
         native.scrollRangeToVisible(NSRange(location: anchor.offset, length: 0))
     }
@@ -223,10 +235,15 @@ extension NativeTextViewCoordinator {
             // Complete the styling queue, but do not materialize thousands of
             // offscreen text elements. TextKit shifts all known element ranges
             // when a single character is inserted at the beginning.
-            let stop = native.usesViewportLayout ? min(end, Self.stagedStylingInitialLength) : end
-            native.layOutFragments(from: stagedLayoutEnd, to: stop)
-            if native.usesViewportLayout, stagedLayoutEnd == 0, let scroll = native.enclosingScrollView {
-                native.raiseEstimatedContentHeight(laidOutThrough: stop, for: scroll)
+            if !native.usesViewportLayout {
+                native.layOutFragments(from: stagedLayoutEnd, to: end)
+            } else if stagedLayoutEnd == 0 {
+                let sample = NativeTextView.layoutSample(in: textView.string as NSString, around: 0,
+                    margin: min(end, Self.stagedStylingInitialLength), paragraphs: 256)
+                native.layOutFragments(from: 0, to: sample.length)
+                if let scroll = native.enclosingScrollView {
+                    native.raiseEstimatedContentHeight(laidOutThrough: sample.length, for: scroll)
+                }
             }
         }
         stagedLayoutEnd = end
@@ -458,7 +475,8 @@ extension NativeTextViewCoordinator {
             let first = stagedStylingPending.map(\.location).min() ?? length
             let edit = editedRange.location == NSNotFound ? length : editedRange.location
             let start = delta == Int.min ? 0 : max(0, min(first, edit) + min(delta, 0))
-            stagedStylingPending = Self.stagedChunks(blocks: blocks, from: start, length: length)
+            stagedStylingPending = Self.stagedChunks(blocks: blocks, from: start, length: length,
+                                                      viewport: (textView as? NativeTextView)?.usesViewportLayout == true)
             stagedLayoutEnd = min(stagedLayoutEnd, start)
         }
     }

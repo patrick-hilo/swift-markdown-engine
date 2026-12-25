@@ -13,6 +13,45 @@ extension NativeTextView: MarkdownViewportLayout {
     static let viewportThreshold = 300_000
     private static let layoutMargin = 8_000
 
+    func wantsViewportLayout(length: Int) -> Bool {
+        configuration.usesViewportLayoutForLargeDocuments
+            && configuration.heightBehavior == .scrolls
+            && length >= Self.viewportThreshold
+    }
+
+    /// Keep a full sample for wrapped prose but avoid seeding TextKit with
+    /// thousands of offscreen paragraphs in outlines. Read only the bounded
+    /// UTF-16 window, never a prefix ending at a distant destination.
+    static func layoutSample(in text: NSString, around offset: Int, margin: Int, paragraphs: Int) -> NSRange {
+        let start = max(0, offset - margin)
+        let end = min(text.length, offset + margin)
+        guard start < end else { return NSRange(location: offset, length: 0) }
+        var units = [unichar](repeating: 0, count: end - start)
+        text.getCharacters(&units, range: NSRange(location: start, length: units.count))
+        func boundary(_ i: Int) -> Bool {
+            switch units[i] {
+            case 10, 0x2029: return true
+            case 13: return i + 1 == units.count || units[i + 1] != 10
+            default: return false
+            }
+        }
+        let pivot = offset - start
+        var left = pivot
+        var right = pivot
+        var budget = paragraphs
+        while left > 0, budget > 0 {
+            left -= 1
+            if boundary(left) { budget -= 1 }
+        }
+        if budget == 0 { left += 1 }
+        budget = paragraphs
+        while right < units.count, budget > 0 {
+            if boundary(right) { budget -= 1 }
+            right += 1
+        }
+        return NSRange(location: start + left, length: right - left)
+    }
+
     var visibleViewportSelection: NSRange? {
         guard usesViewportLayout, let manager = textLayoutManager,
               let range = manager.textViewportLayoutController.viewportRange else { return nil }
@@ -30,10 +69,10 @@ extension NativeTextView: MarkdownViewportLayout {
             let to = layout.offset(from: layout.documentRange.location, to: range.endLocation)
             if (from...to).contains(offset) { return }
         }
-        let first = max(0, offset - Self.layoutMargin)
-        let end = min(offset + Self.layoutMargin, storage.length)
-        ensureLayout(forCharacterRange: NSRange(location: first, length: end - first))
-        layOutFragments(from: first, to: end)
+        let sample = Self.layoutSample(in: storage.string as NSString, around: offset,
+                                       margin: Self.layoutMargin, paragraphs: 128)
+        ensureLayout(forCharacterRange: sample)
+        layOutFragments(from: sample.location, to: NSMaxRange(sample))
         if let at = layout.textContentManager?.location(layout.documentRange.location, offsetBy: offset),
            let fragment = layout.textLayoutFragment(for: at) {
             layout.ensureLayout(for: fragment.rangeInElement)

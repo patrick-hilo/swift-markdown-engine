@@ -139,7 +139,8 @@ extension NativeTextViewCoordinator {
                 in: nsDisplay,
                 suppressed: !textView.isEditable
             )
-            stagedPlan = Self.stagedStylingPlan(blocks: parsed.blocks, length: nsDisplay.length)
+            let viewport = (textView as? NativeTextView)?.wantsViewportLayout(length: nsDisplay.length) == true
+            stagedPlan = Self.stagedStylingPlan(blocks: parsed.blocks, length: nsDisplay.length, viewport: viewport)
 
             let ranges = PerfTrace.measure("style") { MarkdownStyler.styleAttributes(
                 text: displayText,
