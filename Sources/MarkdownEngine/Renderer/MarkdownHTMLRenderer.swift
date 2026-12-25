@@ -58,6 +58,8 @@ public enum MarkdownHTMLRenderer {
     /// `extensions` render their spans (e.g. `<mark>` for highlight); an
     /// unregistered extension's syntax stays literal text. Set `formattedTables`
     /// to render inlines and column alignment instead of plain escaped cells.
+    /// Disable inlineStyles to omit styling from renderer-generated elements.
+    /// Any custom extensions remain responsible for their own HTML.
     public static func html(
         from markdown: String,
         extensions: [any MarkdownExtension] = [],
@@ -66,7 +68,8 @@ public enum MarkdownHTMLRenderer {
         destinations: Destinations = .init(),
         formattedTables: Bool = false,
         headingNavigation: Bool = false,
-        referenceLinks: Bool = false
+        referenceLinks: Bool = false,
+        inlineStyles: Bool = true
     ) -> String {
         let ns = markdown as NSString
         var env = Env(registry: ExtensionRegistry(
@@ -83,7 +86,7 @@ public enum MarkdownHTMLRenderer {
                           var out: [String: any MarkdownDirective] = [:]
                           for directive in directives { out[directive.id] = directive }
                           return out
-                      }(), destinations: destinations, formattedTables: formattedTables)
+                      }(), destinations: destinations, formattedTables: formattedTables, inlineStyles: inlineStyles)
         let sourceBlocks = BlockParser.parse(markdown, registry: env.registry)
         if referenceLinks { env.references = ReferenceLinks.parse(in: ns, blocks: sourceBlocks) }
         let blocks = DocumentAST.parse(markdown, precomputedBlocks: sourceBlocks, registry: env.registry)
@@ -104,7 +107,8 @@ public enum MarkdownHTMLRenderer {
             guard !title.isEmpty else { continue }
             let id = identifiers.insert(title)
             ids[range.location] = id
-            items.append("<div style=\"margin-left: \(max(0, level - 1))em\"><a href=\"#\(id)\">\(escape(title))</a></div>")
+            let style = env.inlineStyles ? " style=\"margin-left: \(max(0, level - 1))em\"" : ""
+            items.append("<div\(style)><a href=\"#\(id)\">\(escape(title))</a></div>")
         }
         let contents = "<nav aria-label=\"Table of contents\">\n" + items.joined(separator: "\n") + "\n</nav>"
         return blocks.compactMap { node in
@@ -127,6 +131,7 @@ public enum MarkdownHTMLRenderer {
         var directivesByID: [String: any MarkdownDirective] = [:]
         var destinations: Destinations = .init()
         var formattedTables = false
+        var inlineStyles = true
         var imageParagraph = false
         var references = ReferenceLinks.empty
         static let empty = Env(registry: .empty, byID: [:])
@@ -190,7 +195,7 @@ public enum MarkdownHTMLRenderer {
                 let raw = ns.substring(with: range) as NSString
                 if let content = BlockLevelTokenizer.tokens(for: .blockLatex, in: raw).first?.contentRange {
                     let tex = raw.substring(with: content).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if let image = figureHTML(.math(tex, block: true), using: provider) { return image }
+                    if let image = figureHTML(.math(tex, block: true), using: provider, styled: env.inlineStyles) { return image }
                 }
             }
             return "<pre>\(escape(ns.substring(with: range).trimmingCharacters(in: .newlines)))</pre>"
@@ -233,7 +238,7 @@ public enum MarkdownHTMLRenderer {
 
     /// Drop leading indent (≤3 spaces/tabs) then one-or-more `>` each with an
     /// optional trailing space, matching the block styler's marker scan.
-    private static func stripQuoteMarkers(_ line: String) -> String {
+    static func stripQuoteMarkers(_ line: String) -> String {
         var s = Substring(line)
         var indent = 0
         while let c = s.first, c == " " || c == "\t", indent < 3 { s = s.dropFirst(); indent += 1 }
@@ -326,7 +331,7 @@ public enum MarkdownHTMLRenderer {
 
         let source = body.joined(separator: "\n")
         if let language, !language.isEmpty, let provider = env.destinations.figure,
-           let image = figureHTML(.code(language, source), using: provider) { return image }
+           let image = figureHTML(.code(language, source), using: provider, styled: env.inlineStyles) { return image }
         let escaped = escape(source)
         if let language, !language.isEmpty {
             return "<pre><code class=\"language-\(escape(language))\">\(escaped)</code></pre>"
@@ -344,7 +349,7 @@ public enum MarkdownHTMLRenderer {
                 guard env.formattedTables else { return "<\(tag)>\(escape(text))</\(tag)>" }
                 let content = renderInlines(InlineParser.parse(text, registry: env.registry), ns: text as NSString, env: env)
                 let align: String
-                switch parsed.alignments[index] {
+                switch env.inlineStyles ? parsed.alignments[index] : .left {
                 case .left: align = ""
                 case .center: align = " style=\"text-align:center\""
                 case .right: align = " style=\"text-align:right\""
@@ -427,7 +432,7 @@ public enum MarkdownHTMLRenderer {
 
         case .inlineLatex(let range, let content, _):
             if let provider = env.destinations.figure,
-               let image = figureHTML(.math(ns.substring(with: content), block: false), using: provider) {
+               let image = figureHTML(.math(ns.substring(with: content), block: false), using: provider, styled: env.inlineStyles) {
                 return image
             }
             return escape(ns.substring(with: range))
@@ -437,7 +442,7 @@ public enum MarkdownHTMLRenderer {
         }
     }
 
-    private static func figureHTML(_ figure: Figure, using provider: (Figure) -> FigureImage?) -> String? {
+    private static func figureHTML(_ figure: Figure, using provider: (Figure) -> FigureImage?, styled: Bool) -> String? {
         guard let image = provider(figure),
               image.png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]),
               (1...8192).contains(image.width), (0...4096).contains(image.descent) else { return nil }
@@ -448,7 +453,7 @@ public enum MarkdownHTMLRenderer {
         case .math(let tex, let block):
             kind = block ? "math-block" : "math-inline"
             alt = tex
-            style = block ? "" : " style=\"vertical-align: -\(image.descent)px\""
+            style = block || !styled ? "" : " style=\"vertical-align: -\(image.descent)px\""
         case .code(let language, _):
             kind = "code-figure"
             alt = language
@@ -519,7 +524,7 @@ public enum MarkdownHTMLRenderer {
 
     // MARK: - Escaping
 
-    private static func escape(_ s: String) -> String {
+    static func escape(_ s: String) -> String {
         var out = ""
         out.reserveCapacity(s.count)
         for ch in s {

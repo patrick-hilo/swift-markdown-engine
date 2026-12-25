@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Expose readable plain text, literal code and table selections, and HTML without inline presentation for explicit copy and export commands.
 - Limit offscreen layout and foreground styling in dense outlines. Keep a remote heading in view without styling intermediate scroll positions.
 - Use windowed layout earlier in large scrolling editors that explicitly enable it. Cover jumps into the last code block.
 
