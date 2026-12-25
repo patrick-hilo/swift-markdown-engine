@@ -138,6 +138,26 @@ struct TextStylingService {
         PerfTrace.note { "  restyle split: styleAttrs=\(String(format: "%.2f", styleMs))ms spell=\(String(format: "%.2f", spellMs))ms attrApply(paras=\(paragraphs.count))=\(String(format: "%.2f", attrMs))ms ensureVisLayout=\(String(format: "%.2f", evlMs))ms" }
     }
 
+    /// One NSTextStorage transaction invalidates the entire span of its edits.
+    /// Keep a long caret jump local to its two ends. Preserve overlap order
+    /// within each end and never split a paragraph or a multi-line token.
+    static func selectionStyleRegions(_ ranges: [NSRange]) -> [[NSRange]] {
+        guard ranges.count > 1, localLayoutRange(ranges) == nil else { return [ranges] }
+        let sorted = ranges.sorted { $0.location < $1.location }
+        var end = NSMaxRange(sorted[0])
+        var largestGap = 11_999
+        var split: Int?
+        for range in sorted.dropFirst() {
+            if range.location - end > largestGap {
+                largestGap = range.location - end
+                split = range.location
+            }
+            end = max(end, NSMaxRange(range))
+        }
+        guard let split else { return [ranges] }
+        return [ranges.filter { $0.location < split }, ranges.filter { $0.location >= split }]
+    }
+
     static func localLayoutRange(_ paragraphs: [NSRange]) -> NSRange? {
         guard var range = paragraphs.first else { return nil }
         for paragraph in paragraphs.dropFirst() { range = NSUnionRange(range, paragraph) }

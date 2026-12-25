@@ -574,6 +574,12 @@ extension NativeTextView {
         }
         PerfTrace.stamp("reveal", 0, "target=\(Int(targetY)) caretY=\(Int(frame.minY)) frameH=\(Int(self.frame.height)) estimated=\(contentHeightIsEstimated)")
         (scrollView as? ClampedScrollView)?.cancelPendingScrollRestore()
+        // Tell TextKit the destination before moving the clip view. Otherwise
+        // it can discard the intervening heights, underestimate the document
+        // and force a second full layout just to keep the caret in view.
+        if !contentHeightIsEstimated, abs(targetY - cv.bounds.minY) > cv.bounds.height {
+            _ = tlm.textViewportLayoutController.relocateViewport(to: start)
+        }
         cv.scroll(to: NSPoint(x: cv.bounds.origin.x, y: targetY))
         scrollView.reflectScrolledClipView(cv)
         (scrollView as? ClampedScrollView)?.clampToInsets()

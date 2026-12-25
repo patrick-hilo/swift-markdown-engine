@@ -645,19 +645,6 @@ extension NativeTextViewCoordinator {
                 let clamped = NSIntersectionRange(span, NSRange(location: 0, length: nsText.length))
                 if clamped.length > 0 { paragraphCandidates.append(nsText.paragraphRange(for: clamped)) }
             }
-            // Latex/imageEmbed tokens only inside the caret/previous-caret
-            // paragraphs (binary-searched); the rendered↔raw flip of a token
-            // the caret entered or left is covered by tokenRestyleParagraphs.
-            // The old blanket map over EVERY formula in the document widened
-            // scopeBounds to the whole document on every caret-move restyle,
-            // defeating the styler's per-pass culling — O(#formulas) each.
-            let scopeLo = paragraphCandidates.map(\.location).min() ?? 0
-            let scopeHi = paragraphCandidates.map { NSMaxRange($0) }.max() ?? 0
-            for group in [parsed.classified.inlineLatex, parsed.classified.blockLatex, parsed.classified.imageEmbed] {
-                for (_, token) in MarkdownStyler.scopedSlice(group, lo: scopeLo, hi: scopeHi) {
-                    paragraphCandidates.append(nsText.paragraphRange(for: token.range))
-                }
-            }
             paragraphCandidates.append(contentsOf: tokenRestyleParagraphs(
                 in: nsText,
                 tokens: tokens,
@@ -665,8 +652,19 @@ extension NativeTextViewCoordinator {
                 previousActiveTokenIndices: previousActiveTokenIndices
             ))
             PerfTrace.measure("selRestyle") {
-                restyleTextView(tv, paragraphCandidates: paragraphCandidates, tokens: tokens,
-                                classified: parsed.classified, blocks: parsed.blocks)
+                for region in TextStylingService.selectionStyleRegions(paragraphCandidates) {
+                    var candidates = region
+                    // A long jump must not collect every formula or image in between.
+                    let lo = region.map(\.location).min() ?? 0
+                    let hi = region.map { NSMaxRange($0) }.max() ?? 0
+                    for group in [parsed.classified.inlineLatex, parsed.classified.blockLatex, parsed.classified.imageEmbed] {
+                        for (_, token) in MarkdownStyler.scopedSlice(group, lo: lo, hi: hi) {
+                            candidates.append(nsText.paragraphRange(for: token.range))
+                        }
+                    }
+                    restyleTextView(tv, paragraphCandidates: candidates, tokens: tokens,
+                                    classified: parsed.classified, blocks: parsed.blocks)
+                }
             }
         }
 

@@ -12,6 +12,18 @@ struct EditedParagraphLayoutTests {
             NSRange(location: 300, length: 11_999))
     }
 
+    @Test func distantCaretRegionsPreserveOverlapsAndNeverSplitABlock() {
+        let start = NSRange(location: 12, length: 10)
+        let tail = NSRange(location: 80_014, length: 10)
+        let tailBlock = NSRange(location: 80_000, length: 80)
+        let cluster = [tail, start, tailBlock, tail]
+        #expect(TextStylingService.selectionStyleRegions(cluster) == [[start], [tail, tailBlock, tail]])
+        let span = [start, tail, NSRange(location: 12, length: 80_010)]
+        #expect(TextStylingService.selectionStyleRegions(span) == [span])
+        let near = [tailBlock, tail]
+        #expect(TextStylingService.selectionStyleRegions(near) == [near])
+    }
+
     @Test func keepsAnchorWalkForDistantOrUnboundedChanges() {
         #expect(TextStylingService.localLayoutRange([]) == nil)
         #expect(TextStylingService.localLayoutRange([NSRange(location: 500, length: 12_000)]) == nil)
