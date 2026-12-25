@@ -21,6 +21,35 @@ struct ParseEditDescriptor {
     let delta: Int
 }
 
+/// Two cheap exclusions for global link grammar. Every adjacent UTF-16 pair
+/// outside the replaced range and its left boundary is unchanged by a splice.
+/// Count literal pairs even inside code. A positive count always defers to the
+/// full parser, which knows about escapes, definitions and fenced blocks.
+struct LinkMarkerCounts: Equatable {
+    private(set) var footnote = 0
+    private(set) var definition = 0
+
+    init(_ text: [unichar] = []) {
+        count(in: text, start: 0, end: text.count, by: 1)
+    }
+
+    func updating(_ diff: BufferDiff, old: [unichar], new: [unichar]) -> Self {
+        var result = self
+        result.count(in: old, start: diff.changeStart, end: diff.changeEndOld, by: -1)
+        result.count(in: new, start: diff.changeStart, end: diff.changeEndNew, by: 1)
+        return result
+    }
+
+    private mutating func count(in text: [unichar], start: Int, end: Int, by increment: Int) {
+        let lower = max(start - 1, 0), upper = min(end, text.count - 1)
+        guard lower < upper else { return }
+        for i in lower..<upper {
+            if text[i] == 91 && text[i + 1] == 94 { footnote += increment }        // [^
+            if text[i] == 93 && text[i + 1] == 58 { definition += increment }     // ]:
+        }
+    }
+}
+
 final class DocumentParseState {
     private let lock = NSLock()
     private var chars: [unichar] = []
@@ -31,6 +60,7 @@ final class DocumentParseState {
     private(set) var frontMatterChanged = false
     private var footnoteProtectedRanges: [NSRange] = []
     private var references = ReferenceLinks.empty
+    private var markers = LinkMarkerCounts()
     /// Registry fingerprint the stored tokens were computed under; a change
     /// (extension registered/unregistered at runtime) invalidates the splice
     /// base — old tokens must not be reused under a new grammar.
@@ -65,6 +95,7 @@ final class DocumentParseState {
         valid = false
         chars = []; blocks = []; tokens = []; footnoteProtectedRanges = []
         references = .empty
+        markers = LinkMarkerCounts()
         footnoteContextChanged = false
         frontMatterChanged = false
         lock.unlock()
@@ -84,6 +115,7 @@ final class DocumentParseState {
         let prevTokens = tokens
         let previousProtectedRanges = footnoteProtectedRanges
         let previousReferences = references
+        let previousMarkers = markers
         let wasValid = valid && fingerprint == registry.fingerprint
         lock.unlock()
 
@@ -131,6 +163,16 @@ final class DocumentParseState {
         }
 
         var registry = registry
+        let counts: LinkMarkerCounts
+        // The registry fingerprint includes both flags. Turning either
+        // feature on discards a buffer created without marker counts.
+        if !registry.referenceLinks && !registry.entries.contains(where: { $0.syntax.isFootnoteReference }) {
+            counts = LinkMarkerCounts()
+        } else if wasValid, let diff {
+            counts = previousMarkers.updating(diff, old: prevChars, new: newChars)
+        } else {
+            counts = LinkMarkerCounts(newChars)
+        }
         let plainWordEdit = wasValid && diff.map {
             FootnoteContext.canShiftAfterWordEdit(old: prevChars, new: newChars, diff: $0)
         } == true
@@ -139,7 +181,12 @@ final class DocumentParseState {
             registry.footnoteContextPrepared = true
             footnoteContextChanged = false
         } else {
-            registry = registry.preparingFootnoteContext(in: ns)
+            if counts.footnote == 0, !registry.footnoteContextPrepared {
+                registry.footnoteContextPrepared = true
+                registry.footnoteExcludedRanges = []
+            } else {
+                registry = registry.preparingFootnoteContext(in: ns)
+            }
             footnoteContextChanged = wasValid && diff.map {
                 FootnoteContext.protectionChanged(old: previousProtectedRanges, new: registry.footnoteExcludedRanges, diff: $0)
             } == true
@@ -175,7 +222,7 @@ final class DocumentParseState {
         // The same proof excludes definition lines (which start with
         // '['). Labels and destinations contain no absolute offsets.
         let definitions: ReferenceLinks
-        if !registry.referenceLinks { definitions = .empty }
+        if !registry.referenceLinks || counts.definition == 0 { definitions = .empty }
         else if plainWordEdit && !frontMatterChanged { definitions = previousReferences }
         else { definitions = ReferenceLinks.parse(in: ns, blocks: resolvedBlocks) }
         let tTokens = DispatchTime.now().uptimeNanoseconds
@@ -192,6 +239,7 @@ final class DocumentParseState {
         tokens = resolvedTokens
         footnoteProtectedRanges = registry.footnoteExcludedRanges
         references = definitions
+        markers = counts
         valid = true
         fingerprint = registry.fingerprint
         lock.unlock()

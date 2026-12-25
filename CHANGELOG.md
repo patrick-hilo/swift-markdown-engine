@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Avoid rescanning the whole buffer for absent footnotes and reference definitions after each keystroke.
+
 - Allow a host to supply separate thumbnails when rendering images embedded in prose, including images nested in links.
 
 - Let HTML hosts provide static PNG figures for parsed formulas and fenced diagram blocks, preserving escaped source when rendering fails.

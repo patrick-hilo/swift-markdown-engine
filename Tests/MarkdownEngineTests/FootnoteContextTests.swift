@@ -11,6 +11,65 @@ private struct Footnote: MarkdownExtension {
 }
 
 struct FootnoteContextTests {
+    @Test func activatingLinkGrammarRebuildsTheCensusForTheUnchangedBuffer() {
+        let source = "[Example][site] and [^n]\n\n[site]: #top\n\n`[^hidden]`\n"
+        let state = DocumentParseState()
+        let enabled = ExtensionRegistry(extensions: [Footnote()], referenceLinks: true)
+        for _ in 0..<2 {
+            _ = state.tokens(for: source, edit: nil, registry: .empty)
+            #expect(state.currentReferences == .empty)
+            let tokens = state.tokens(for: source, edit: nil, registry: enabled)
+            #expect(state.currentReferences != .empty)
+            #expect(tokens.filter { $0.kind == .extensionSpan("test.footnote") }.count == 1)
+            #expect(state.currentFootnoteRanges == FootnoteContext.protectedRanges(in: source as NSString))
+        }
+    }
+
+    @Test func linkPairsAtBothEdgesOfTheEditAgreeWithALiteralScan() {
+        for text in ["", "[", "]", "[^", "]:", "[x^ ]x:", "[[^a]]:", "]:[^]:[^", "🙂[x^字]:"] {
+            let old = Array(text.utf16)
+            let initial = LinkMarkerCounts(old)
+            for i in 0...old.count {
+                for j in i...old.count {
+                    for replacement in ["", ":", "]", "^[^", "[", "][", "]:[^a]:", "ä"] {
+                        let insert = Array(replacement.utf16)
+                        let diff = BufferDiff(changeStart: i, changeEndOld: j, changeEndNew: i + insert.count,
+                                              delta: insert.count - (j - i))
+                        var new = old
+                        new.replaceSubrange(i..<j, with: insert)
+                        let result = initial.updating(diff, old: old, new: new)
+                        let pairs = zip(new, new.dropFirst())
+                        #expect(result.footnote == pairs.filter { $0 == 91 && $1 == 94 }.count)
+                        #expect(result.definition == pairs.filter { $0 == 93 && $1 == 58 }.count)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func firstAndLastDelimiterMayBeIntroducedOrRemovedByDeletingOneCharacter() {
+        let registry = ExtensionRegistry(extensions: [Footnote()], referenceLinks: true)
+        let state = DocumentParseState()
+        var source = "Read [a][b]. [x^one]\n\n[b]x: #top\n\n`[x^ignore]`\n"
+        _ = state.tokens(for: source, edit: nil, registry: registry)
+        for (old, next) in [("[x^", "[^"), ("]x:", "]:"), ("[x^", "[^"),
+                            ("]:", "]x:"), ("[^", "[x^"), ("[^", "[x^"), ("]x:", "]:")] {
+            let range = (source as NSString).range(of: old)
+            source = (source as NSString).replacingCharacters(in: range, with: next)
+            let edit = ParseEditDescriptor(editedRange: NSRange(location: range.location, length: next.utf16.count),
+                                           delta: next.utf16.count - range.length)
+            _ = state.tokens(for: source, edit: edit, registry: registry)
+            let fresh = DocumentParseState()
+            _ = fresh.tokens(for: source, edit: nil, registry: registry)
+            #expect(state.currentFootnoteRanges == fresh.currentFootnoteRanges)
+            #expect(state.currentReferences == fresh.currentReferences)
+        }
+        state.invalidate()
+        _ = state.tokens(for: "Clean.", edit: nil, registry: registry)
+        #expect(state.currentFootnoteRanges.isEmpty)
+        #expect(state.currentReferences == .empty)
+    }
+
     @Test func shiftingWordEditsMatchesAFullContextScan() {
         let source = """
         ---
