@@ -82,15 +82,28 @@ extension NativeTextView: MarkdownViewportLayout {
             let fraction = clip.bounds.minY / extent
             if extent - clip.bounds.minY < 1 {
                 self.scrollRangeToVisible(NSRange(location: length, length: 0))
-            } else if let end = self.viewportEndHeight() {
-                let viewport = manager.textViewportLayoutController.viewportRange
+            } else {
                 let y = clip.bounds.minY
                 let bigJump = abs(y - self.lastViewportOrigin) > 4 * clip.bounds.height
+                if bigJump { manager.textViewportLayoutController.layoutViewport() }
+                guard let end = self.viewportEndHeight() else { return }
+                let viewport = manager.textViewportLayoutController.viewportRange
                 self.updateViewportHeight(end, in: scroll)
                 let revised = max(1, (scroll.documentView?.bounds.height ?? self.frame.height) - clip.bounds.height)
                 if bigJump, fraction > 0, abs(revised - extent) > extent / 4 {
-                    clip.scroll(to: CGPoint(x: clip.bounds.minX, y: fraction * revised))
-                    scroll.reflectScrolledClipView(clip)
+                    // Reflow after the first jump can change the total height
+                    // by an order of magnitude. Keep this gesture at its
+                    // original fraction as the destination settles.
+                    var extent = revised
+                    for attempt in 0..<3 {
+                        clip.scroll(to: CGPoint(x: clip.bounds.minX, y: fraction * extent))
+                        scroll.reflectScrolledClipView(clip)
+                        manager.textViewportLayoutController.layoutViewport()
+                        guard attempt < 2, let measured = self.viewportEndHeight(),
+                              abs(measured - self.estimatedContentHeightFloor) > extent / 4 else { break }
+                        self.updateViewportHeight(measured, in: scroll)
+                        extent = max(1, (scroll.documentView?.bounds.height ?? self.frame.height) - clip.bounds.height)
+                    }
                 } else if viewport == nil, y > 0 {
                     self.scrollRangeToVisible(NSRange(location: Int(CGFloat(length) * min(1, fraction)), length: 0))
                 }
