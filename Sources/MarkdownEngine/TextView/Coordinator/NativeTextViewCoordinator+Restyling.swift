@@ -513,7 +513,7 @@ extension NativeTextViewCoordinator {
 
         // Changing a heading's words is local too. A level change, a new
         // marker or a different line ending must still take the rebuild path.
-        func shape(_ line: String) -> (level: Int, ending: Character?, markers: [String])? {
+        func shape(_ line: String) -> (level: Int, ending: Character?, markers: [String], link: [UInt8])? {
             var body = line[...]
             let ending = body.last?.isNewline == true ? body.removeLast() : nil
             let level = body.prefix { $0 == "#" }.count
@@ -524,6 +524,19 @@ extension NativeTextViewCoordinator {
                 body = body.dropFirst()
             }
             guard body.first?.isLetter == true else { return nil }
+            // The edit may precede an inline link separated by whitespace.
+            // Verify its whole suffix literally so neither the label nor a
+            // destination change can take this path. Never admit definitions.
+            var link: [UInt8] = []
+            if let opener = body.firstIndex(of: "[") {
+                let tail = body[opener...]
+                guard body[..<opener].last == " ", !tail.hasPrefix("[^"),
+                      !tail.hasPrefix("[["), tail.last == ")",
+                      let close = tail.firstIndex(of: "]"),
+                      tail[close...].hasPrefix("](") else { return nil }
+                link = Array(tail.utf8)
+                body = body[..<opener]
+            }
             var markers: [String] = []
             var inMarker = false
             for character in body {
@@ -536,7 +549,7 @@ extension NativeTextViewCoordinator {
                     inMarker = false
                 }
             }
-            return (level, ending, markers)
+            return (level, ending, markers, link)
         }
         let replacement = new.substring(with: line)
         let original = old.substring(with: prior)

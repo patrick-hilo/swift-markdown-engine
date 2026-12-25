@@ -92,6 +92,21 @@ struct RestoredParagraphTests {
         #expect(!adopt("A **word**\n", "A **word**\n\n", selection: 2))
     }
 
+    @Test func keepsAnUnchangedTrailingInlineLinkLocal() {
+        for prefix in ["", "# ", "### "] {
+            let suffix = " [link](#part-0)\n"
+            let old = prefix + "Part 4" + suffix
+            let edited = prefix + "P!art 4" + suffix
+            #expect(adopt(old, edited, selection: prefix.utf16.count + 3))
+            #expect(adopt(edited, old, selection: prefix.utf16.count + 3))
+            #expect(!adopt(old, prefix + "Part 4 [link](#part-1)\n", selection: 2))
+            #expect(!adopt(old, prefix + "Part 4 ![link](#part-0)\n", selection: 2))
+            #expect(!adopt(old, prefix + "Part 4 [link][ref]\n", selection: 2))
+        }
+        #expect(!adopt("A [Café](url)\n", "A [Cafe\u{301}](url)\n", selection: 1))
+        #expect(!adopt("A [^n]\n", "AA [^n]\n", selection: 1))
+    }
+
     @Test func fallsBackForStructuralOrDistantChanges() {
         #expect(!adopt("A\n\nB\n", "A\n\nC\n", selection: 0))
         #expect(!adopt("A\n\nB\n", "C\n\nD\n", selection: 0))
