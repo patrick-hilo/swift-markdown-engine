@@ -136,14 +136,24 @@ struct TableFragmentDrawTests {
     /// The grid itself must be there, not just the cell text: count the long
     /// horizontal runs of border pixels that only a drawn table produces.
     @Test func theFragmentPaintsTheGridLines() throws {
-        let rep = try renderFragments(of: try styledTextView(source))
+        let view = try styledTextView(source)
+        let rep = try renderFragments(of: view)
+        let storage = try #require(view.textStorage)
+        var tableWidth: CGFloat = 0
+        storage.enumerateAttribute(.tableLayout, in: NSRange(location: 0, length: storage.length)) { value, _, _ in
+            if let layout = value as? TableLayout { tableWidth = layout.size.width }
+        }
+        // A 122 pt table is 122 pixels on a 1x display and 244 at 2x.
+        // Look for nearly the entire border at the bitmap's actual scale.
+        let ruleWidth = Int((tableWidth - 2) * CGFloat(rep.pixelsWide) / 700)
+        try #require(ruleWidth > 80)
         var longRuns = 0
         for y in 0..<rep.pixelsHigh {
             var run = 0
             for x in 0..<rep.pixelsWide {
                 let inked = (rep.colorAt(x: x, y: y).map { $0.alphaComponent > 0.2 } ?? false)
                 run = inked ? run + 1 : 0
-                if run == 200 { longRuns += 1 }
+                if run == ruleWidth { longRuns += 1 }
             }
         }
         #expect(longRuns >= 3, "expected the table's horizontal rules, found \(longRuns)")

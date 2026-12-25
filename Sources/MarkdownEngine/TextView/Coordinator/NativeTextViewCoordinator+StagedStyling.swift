@@ -251,6 +251,7 @@ extension NativeTextViewCoordinator {
         guard visible.height > 0, visible.minY > origin.y + 0.5,
               let anchor = tlm.textLayoutFragment(for: CGPoint(x: 0, y: visible.minY - origin.y)) else { return body() }
         let anchorOffset = tlm.offset(from: tlm.documentRange.location, to: anchor.rangeInElement.location)
+        let inset = max(0, visible.minY - origin.y - anchor.layoutFragmentFrame.minY)
         let above = ranges.compactMap { range -> NSRange? in
             let end = min(NSMaxRange(range), anchorOffset)
             return end > range.location ? NSRange(location: range.location, length: end - range.location) : nil
@@ -274,7 +275,19 @@ extension NativeTextViewCoordinator {
         defer { isKeepingViewportAnchor = false }
         body()
         let after = heightAbove()
-        let delta = after - before
+        var delta = after - before
+        // TextKit can shrink the anchor itself (e.g. a list marker or
+        // code line). Keeping the old intra-fragment offset in a shorter
+        // fragment would put the next paragraph at the top. Keep at least
+        // one point of the original fragment visible, even after rounding.
+        if inset > 0, let location = content.location(tlm.documentRange.location, offsetBy: anchorOffset),
+           let current = tlm.textLayoutFragment(for: location) {
+            tlm.ensureLayout(for: current.rangeInElement)
+            let height = current.layoutFragmentFrame.height
+            if height > 0, height <= inset + 0.5 {
+                delta -= inset - max(0, height - 1)
+            }
+        }
         PerfTrace.stamp("staged anchor", 0, "offset=\(anchorOffset) before=\(Int(before)) after=\(Int(after)) clipY=\(Int(scrollView.contentView.bounds.origin.y))")
         guard abs(delta) > 0.5 else { return }
         let clip = scrollView.contentView

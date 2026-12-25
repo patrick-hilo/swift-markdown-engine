@@ -343,7 +343,10 @@ struct StagedStylingTests {
         await pump(coordinator)
         let exact = textView.baseContentHeight
         #expect(textView.contentHeightIsEstimated == false)
-        #expect(exact > textKitEstimate * 1.2, "TextKit's estimate is far below the styled height: \(textKitEstimate) vs \(exact)")
+        // The size of TextKit's error depends on the macOS/font metrics.
+        // Measure our own result against its estimate on this exact device.
+        #expect(abs(extrapolated - exact) < abs(textKitEstimate - exact),
+                "the first chunk improves the estimate: \(textKitEstimate) → \(extrapolated), exact \(exact)")
         #expect(abs(extrapolated - exact) < exact * 0.35, "the extrapolation is close: \(extrapolated) vs \(exact)")
         #expect(headingRect().map { $0.intersects(textView.visibleRect) } == true, "still visible after the background turns")
     }

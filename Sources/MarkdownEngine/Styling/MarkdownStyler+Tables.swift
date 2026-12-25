@@ -218,6 +218,9 @@ extension MarkdownStyler {
     }
 
     static func styleTables(_ ctx: StylingContext) -> [StyledRange] {
+        let tableIndexed = ctx.tableIndexed
+        let scope = ctx.scoped(tableIndexed)
+        guard !scope.isEmpty else { return [] }
         var attrs: [StyledRange] = []
         // Per-content occurrence counter so identical tables get distinct sourceIDs.
         var occurrenceByContentHash: [Int: Int] = [:]
@@ -233,16 +236,17 @@ extension MarkdownStyler {
         // substring + parse/hash AND the .spellingState write (applied
         // UNCLIPPED, it used to touch every table in the document on every
         // keystroke). Typing prose renders no table → all tables skip.
-        let tableIndexed = ctx.tableIndexed
         var neededLengths: Set<Int> = []
-        for (idx, token) in tableIndexed
-        where !ctx.activeTokenIndices.contains(idx) && !ctx.outsideScope(token.range) {
+        for (idx, token) in scope
+        where ctx.configuration.editsTableCells || !ctx.activeTokenIndices.contains(idx) {
             neededLengths.insert(token.range.length)
         }
         var skippedCount = 0
         var wideCount = 0
         var metaNanos: UInt64 = 0
-        for (idx, token) in tableIndexed {
+        // Duplicates after the last visible table cannot change any ID
+        // emitted by this pass. Earlier equal lengths still count.
+        for (idx, token) in tableIndexed[..<scope.endIndex] {
             tableCount += 1
             if !ctx.activeTokenIndices.contains(idx),
                !neededLengths.contains(token.range.length) {
@@ -250,8 +254,6 @@ extension MarkdownStyler {
                 continue
             }
             // Tokenizer already drops tables overlapping fenced code, so no re-check here.
-            attrs.append((token.range, [.spellingState: 0]))
-
             let metaT0 = DispatchTime.now().uptimeNanoseconds
             let source = ctx.nsText.substring(with: token.range)
             let meta = tableMeta(for: source)
@@ -263,6 +265,8 @@ extension MarkdownStyler {
             let occurrenceIndex = occurrenceByContentHash[meta.hash, default: 0]
             occurrenceByContentHash[meta.hash] = occurrenceIndex + 1
 
+            guard !ctx.outsideScope(token.range) else { continue }
+            attrs.append((token.range, [.spellingState: 0]))
             let isActive = ctx.activeTokenIndices.contains(idx) && !ctx.configuration.editsTableCells
             if isActive {
                 // Caret inside the table — show editable source, pipes muted like other syntax.
@@ -280,11 +284,6 @@ extension MarkdownStyler {
                 }
                 continue
             }
-
-            // Outside the restyle scope the anchor attrs would be clipped away
-            // at application time — skip the render lookup and anchor build
-            // (occurrence bookkeeping above already ran, keeping IDs stable).
-            if ctx.outsideScope(token.range) { continue }
 
             // Cells wrap to the container width (Obsidian-style); the layout
             // only exceeds it when the per-column floors genuinely don't fit,
