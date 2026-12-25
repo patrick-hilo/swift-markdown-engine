@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Show local inline and linked Markdown images at line height. Let providers supply thumbnails and reveal image source at the caret.
+
 - Limit layout after a tracked local edit to the affected paragraphs. Preserve the full anchor walk while scrolling and for structural changes.
 
 - Keep pipes inside matched inline code spans in one table cell. Use the same boundaries when drawing, searching and editing. Tab and Shift-Tab navigate rendered cells.

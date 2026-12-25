@@ -94,10 +94,15 @@ public struct EmbeddedImageRequest: Sendable, Equatable {
     /// Optional explicit width supplied as `![[name|...|width]]`.
     public let requestedWidth: CGFloat?
 
-    public init(name: String, id: String? = nil, requestedWidth: CGFloat? = nil) {
+    /// Inline images fit on one text line. Providers can decode a thumbnail
+    /// without affecting explicitly sized block embeds.
+    public let isInline: Bool
+
+    public init(name: String, id: String? = nil, requestedWidth: CGFloat? = nil, isInline: Bool = false) {
         self.name = name
         self.id = id
         self.requestedWidth = requestedWidth
+        self.isInline = isInline
     }
 }
 

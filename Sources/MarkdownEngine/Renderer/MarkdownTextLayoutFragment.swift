@@ -14,6 +14,7 @@ import CoreText
 // MARK: - Custom attribute keys for rendering overlays
 
 extension NSAttributedString.Key {
+    static let inlineImageSource = NSAttributedString.Key("MarkdownInlineImageSource")
     static let latexImage = NSAttributedString.Key("LatexRenderedImage")
     /// `TableLayout` — a measured table the fragment draws as text. Sits on the
     /// same anchor character `.latexImage` would, and is mutually exclusive

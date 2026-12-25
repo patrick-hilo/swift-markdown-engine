@@ -14,14 +14,19 @@ extension MarkdownStyler {
 
     // MARK: Markdown Image Links ![alt](url)
 
-    /// Style standalone `![alt](url)` paragraphs by routing the URL through
+    /// Style local Markdown images by routing the URL through
     /// the embedder's `EmbeddedImageProvider` (URL goes into the request's
     /// `name` field — providers that don't speak URLs simply return `nil`,
     /// at which point we fall back to dimming the markdown source).
     static func styleImageLinks(_ ctx: StylingContext) -> [StyledRange] {
         var attrs: [StyledRange] = []
-        for (idx, token) in ctx.scoped(ctx.imageLinkIndexed) {
+        let links = ctx.scoped(ctx.imageLinkIndexed)
+        guard !links.isEmpty else { return attrs }
+        var inlineImages: [String: NSImage] = [:]
+        let tables = ctx.tableIndexed
+        for (idx, token) in links {
             if MarkdownDetection.isInsideCodeBlock(range: token.range, codeTokens: ctx.codeTokens) { continue }
+            if !Self.scopedSlice(tables, lo: token.range.location, hi: NSMaxRange(token.range)).isEmpty { continue }
 
             // The URL lives between markerRanges[2] ('(') and markerRanges[3] (')').
             guard token.markerRanges.count >= 4 else {
@@ -39,6 +44,21 @@ extension MarkdownStyler {
             let urlRange = NSRange(location: urlStart, length: urlLength)
             let url = ctx.nsText.substring(with: urlRange)
             let isActive = ctx.activeTokenIndices.contains(idx)
+
+            if token.standaloneParagraphRange(in: ctx.nsText) == nil {
+                if !isActive {
+                    // A paragraph can repeat the same badge or icon many times.
+                    // Share a thumbnail for this pass only. The provider owns invalidation.
+                    let request = EmbeddedImageRequest(name: url, isInline: true)
+                    if let image = inlineImages[url] ?? ctx.services.images.image(for: request),
+                       appendInlineImage(image, for: token, ctx: ctx, attrs: &attrs) {
+                        inlineImages[url] = image
+                        continue
+                    }
+                }
+                appendSecondaryMarkers(for: token, to: &attrs, theme: ctx.configuration.theme)
+                continue
+            }
 
             let request = EmbeddedImageRequest(name: url)
             guard let image = ctx.services.images.image(for: request) else {
@@ -108,6 +128,32 @@ extension MarkdownStyler {
             }
         }
         return attrs
+    }
+
+    /// Reuse the fragment's inline graphics path. Reserve space on the "!"
+    /// character and keep all source offsets, links and undo ranges intact.
+    /// The thumbnail fits within one line and never enlarges a small image.
+    private static func appendInlineImage(
+        _ image: NSImage, for token: MarkdownToken, ctx: StylingContext, attrs: inout [StyledRange]
+    ) -> Bool {
+        let size = image.size
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0, token.range.length > 1 else {
+            return false
+        }
+        let font = ctx.baseFont
+        let scale = min(1, font.pointSize / size.height, font.pointSize * 6 / size.width)
+        let bounds = CGRect(x: 0, y: max(0, -font.descender * 0.65),
+                            width: size.width * scale, height: size.height * scale)
+        attrs.append((token.range, [
+            .inlineImageSource: true, .foregroundColor: NSColor.clear, .font: ctx.latexMarkerFont,
+            .underlineStyle: 0, .strikethroughStyle: 0, .spellingState: 0, .kern: 0
+        ]))
+        let anchor = NSRange(location: token.range.location, length: 1)
+        attrs.append((anchor, [
+            .latexImage: image, .latexBounds: NSValue(rect: bounds),
+            .kern: bounds.width - HeadingHelpers.textWidth("!", font: ctx.latexMarkerFont)
+        ]))
+        return true
     }
 
     // MARK: Image Embeds ![[Name]]

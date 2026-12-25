@@ -452,10 +452,14 @@ extension NativeTextViewCoordinator {
         // snap-back branch mutates the text and re-reads explicitly.
         let docText = tv.string
         let nsText = docText as NSString
-        // Mouse-/Wake-Fokus auf Link: kein Preview, erst Navigation. Gilt für alle Nicht-Key-Events.
+        // A click on a link navigates before revealing its syntax. A
+        // programmatic selection (e.g. Find) inside a linked thumbnail
+        // still needs to reveal the otherwise invisible image source.
         if currentEventType != .keyDown,
            selRange.location < nsText.length,
-           tv.textStorage?.attribute(.link, at: selRange.location, effectiveRange: nil) != nil {
+           tv.textStorage?.attribute(.link, at: selRange.location, effectiveRange: nil) != nil,
+           currentEventType == .leftMouseDown || currentEventType == .leftMouseUp ||
+            tv.textStorage?.attribute(.inlineImageSource, at: selRange.location, effectiveRange: nil) == nil {
             isImageEmbedActive = false
             isWikiLinkActive = false
             onInlineSelectionChange?(nil)
