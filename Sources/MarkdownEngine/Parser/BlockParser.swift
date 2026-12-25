@@ -28,6 +28,7 @@ enum BlockKind: Equatable {
     case heading         // single ATX line (`# …`), inline-bearing content
     case blockquote      // consecutive `>` lines, inline-bearing per line
     case list            // consecutive list-item lines (`-`/`*`/`+` or `1.`/`1)`)
+    case frontMatter     // closed, unambiguous YAML metadata at document offset zero
     case fencedCode      // ```…``` — opaque (no inline parsing inside)
     case blockLatex      // $$…$$ — opaque
     case table           // GFM table — opaque (rendered as a unit)
@@ -189,6 +190,17 @@ enum BlockParser {
             return nil
         }
 
+        // A delimiter can be far from the edit which first turns an
+        // introductory line into a key. Never recognize a header at the
+        // start of an arbitrary splice or scan the body of a known header
+        // on a keystroke below it.
+        let previous = oldBlocks.first?.kind == .frontMatter ? oldBlocks.first?.range : nil
+        let previousEnd = previous.map(NSMaxRange)
+        if previousEnd.map({ changeStart < $0 || oldLen == $0 }) ?? true {
+            let current = MarkdownFrontMatter.range(in: newNS)
+            if MarkdownFrontMatter.changed(old: previous, new: current, diff: diff) { return nil }
+        }
+
         // 2. Affected old-block window (±1 block margin for merges/splits).
         // Blocks tile the document in order — binary search instead of the
         // linear walks that cost O(#blocks) per keystroke in large documents.
@@ -223,7 +235,7 @@ enum BlockParser {
 
         // 5. Reparse just the window substring, shift to absolute new coords.
         let windowText = newNS.substring(with: NSRange(location: winStart, length: winEndNew - winStart))
-        let reparsed = computeBlocks(windowText, registry: registry).map { $0.shifted(by: winStart) }
+        let reparsed = computeBlocks(windowText, registry: registry, atDocumentStart: winStart == 0).map { $0.shifted(by: winStart) }
         // A trailing fence/latex/extension block reaching the window end might continue past it.
         if let last = reparsed.last, NSMaxRange(last.range) >= winEndNew {
             switch last.kind {
@@ -259,14 +271,15 @@ enum BlockParser {
         return (result, reparsed.count)
     }
 
-    static func computeBlocks(_ text: String, registry: ExtensionRegistry = .empty) -> [Block] {
+    static func computeBlocks(_ text: String, registry: ExtensionRegistry = .empty, atDocumentStart: Bool = true) -> [Block] {
         let nsText = text as NSString
         let length = nsText.length
         guard length > 0 else { return [] }
 
         // 1. Slice into physical lines (each includes its trailing newline).
         var lines: [NSRange] = []
-        var cursor = 0
+        let header = atDocumentStart ? MarkdownFrontMatter.range(in: nsText) : nil
+        var cursor = header.map(NSMaxRange) ?? 0
         while cursor < length {
             let r = nsText.lineRange(for: NSRange(location: cursor, length: 0))
             lines.append(r)
@@ -298,6 +311,7 @@ enum BlockParser {
 
         // 2. Classify + group.
         var blocks: [Block] = []
+        if let header { blocks.append(Block(kind: .frontMatter, range: header)) }
         var i = 0
         while i < lines.count {
             let line = lineText(i)

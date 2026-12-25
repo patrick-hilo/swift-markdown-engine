@@ -41,6 +41,7 @@ indirect enum BlockNode: Equatable {
     case heading(level: Int, range: NSRange, markers: [NSRange], inlines: [InlineNode])
     case blockquote(range: NSRange, inlines: [InlineNode])
     case list(range: NSRange, items: [ListItem])
+    case frontMatter(range: NSRange)
     case codeBlock(range: NSRange)
     case blockLatex(range: NSRange)
     case table(range: NSRange)
@@ -51,7 +52,7 @@ indirect enum BlockNode: Equatable {
     var range: NSRange {
         switch self {
         case .paragraph(let r, _), .heading(_, let r, _, _), .blockquote(let r, _),
-             .list(let r, _), .codeBlock(let r), .blockLatex(let r), .table(let r),
+             .list(let r, _), .frontMatter(let r), .codeBlock(let r), .blockLatex(let r), .table(let r),
              .thematicBreak(let r), .blank(let r):
             return r
         case .ext(let node):
@@ -178,6 +179,8 @@ enum DocumentAST {
                 scopedRanges: scopedRanges,
                 registry: registry
             )
+        case .frontMatter:
+            return .frontMatter(range: block.range)
         case .fencedCode:
             return .codeBlock(range: block.range)
         case .blockLatex:

@@ -70,7 +70,7 @@ enum MarkdownDetection {
     /// matches the styled document's grammar (an extension span can pre-claim
     /// text a built-in would otherwise recognize).
     static func isInsideCodeBlock(range: NSRange, in text: String, registry: ExtensionRegistry = .empty) -> Bool {
-        let codeTokens = MarkdownTokenizer.parseTokensViaAST(in: text, registry: registry).filter { $0.kind == .codeBlock || $0.kind == .inlineCode }
+        let codeTokens = MarkdownTokenizer.parseTokensViaAST(in: text, registry: registry).filter { $0.kind == .codeBlock || $0.kind == .inlineCode || $0.kind == .frontMatter }
         return isInsideCodeBlock(range: range, codeTokens: codeTokens)
     }
 
@@ -85,7 +85,7 @@ enum MarkdownDetection {
             let start = token.range.location
             let end = start + token.range.length
             if range.length == 0 {
-                if range.location >= start && range.location <= end { return true }
+                if range.location >= start && (range.location < end || (range.location == end && token.kind != .frontMatter)) { return true }
             } else {
                 if range.location < end && range.location + range.length > start { return true }
             }

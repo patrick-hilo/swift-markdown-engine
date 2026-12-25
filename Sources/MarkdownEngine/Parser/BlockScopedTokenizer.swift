@@ -104,6 +104,9 @@ extension MarkdownTokenizer {
             }
         }
         if registry.footnoteContextChanged { return nil }
+        if MarkdownFrontMatter.changed(old: prevTokens.first.flatMap { $0.kind == .frontMatter ? $0.range : nil },
+                                       new: blocks.first.flatMap { $0.kind == .frontMatter ? $0.range : nil },
+                                       diff: diff) { return nil }
         let oldLen = o.count, newLen = n.count
         guard oldLen > 0, newLen > 0, !blocks.isEmpty else { return nil }
 
@@ -186,7 +189,7 @@ extension MarkdownTokenizer {
         // parse inlines over their CONTENT only (the fence lines are syntax —
         // a `$x$` in the info string must not become a latex token).
         let inline: [MarkdownToken]
-        if kind == .fencedCode {
+        if kind == .fencedCode || kind == .frontMatter {
             inline = []
         } else if case .ext = kind, let block = blockLevel.first {
             let ns = sub as NSString

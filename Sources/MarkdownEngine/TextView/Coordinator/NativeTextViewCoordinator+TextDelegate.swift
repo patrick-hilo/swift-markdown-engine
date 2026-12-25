@@ -38,26 +38,27 @@ extension NativeTextViewCoordinator {
         let manager = UndoManager()
         undoManagers[key] = manager
         for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
-            NotificationCenter.default.addObserver(self, selector: #selector(refreshFootnotesAfterUndo(_:)), name: name, object: manager)
+            NotificationCenter.default.addObserver(self, selector: #selector(refreshContextAfterUndo(_:)), name: name, object: manager)
         }
         return manager
     }
 
-    @objc private func refreshFootnotesAfterUndo(_ notification: Notification) {
+    @objc private func refreshContextAfterUndo(_ notification: Notification) {
         guard let manager = notification.object as? UndoManager,
-              manager === undoManagers[documentId ?? "__default__"],
-              cachedExtensionRegistry.entries.contains(where: { $0.syntax.isFootnoteReference }) else { return }
+              manager === undoManagers[documentId ?? "__default__"] else { return }
         let currentDocument = documentId
         DispatchQueue.main.async { [weak self] in
             guard let self, self.documentId == currentDocument, let view = self.textView,
                   !view.hasMarkedText() else { return }
             let source = view.string
-            guard source.contains("[^") || self.cachedParsedText?.contains("[^") == true else { return }
+            let hasHeader = source.hasPrefix("---") || self.cachedParsedText?.hasPrefix("---") == true
+            guard hasHeader || (self.cachedExtensionRegistry.entries.contains(where: { $0.syntax.isFootnoteReference })
+                && (source.contains("[^") || self.cachedParsedText?.contains("[^") == true)) else { return }
             // Undo can restore source without a delegate edit. Reuse the normal
             // parse-state context comparison; ordinary undo needs no global style pass.
             self.parseGeneration &+= 1
             _ = self.parsedDocument(for: source)
-            guard self.parseState.footnoteContextChanged else { return }
+            guard self.parseState.footnoteContextChanged || self.parseState.frontMatterChanged else { return }
             let origin = view.enclosingScrollView?.contentView.bounds.origin
             let range = NSRange(location: 0, length: (source as NSString).length)
             if range.length > 0 { self.restyleParagraphs([range], in: view) }
@@ -304,7 +305,7 @@ extension NativeTextViewCoordinator {
         let extFenceStructureChanged = pendingExtFenceTouched
             || editWindowTouchesExtensionFence(in: fullText, around: safeEditedRange)
         pendingExtFenceTouched = false
-        let needsFullRestyle = codeBlockStructureChanged || extFenceStructureChanged || parseState.footnoteContextChanged
+        let needsFullRestyle = codeBlockStructureChanged || extFenceStructureChanged || parseState.footnoteContextChanged || parseState.frontMatterChanged
         if needsFullRestyle {
             effectiveParagraphCandidates = [NSRange(location: 0, length: fullText.length)]
         }

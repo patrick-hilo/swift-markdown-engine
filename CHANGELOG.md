@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Keep closed YAML mappings at document offset zero as visible source. Preserve opaque wiki IDs, literal links and original line endings, including after a fence is edited or undone.
+
 - Opt in to formatted table cells with column alignment. Let exporters choose destinations for Markdown links, autolinks and images, keeping text when a destination is omitted.
 
 - Keep a shrinking top fragment visible during staged layout. Skip offscreen table calculations in scoped restyles.

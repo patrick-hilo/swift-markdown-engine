@@ -106,7 +106,7 @@ enum MarkdownASTStyler {
         }
         for block in blocks {
             switch block {
-            case .codeBlock(let range): ranges.append(range)
+            case .codeBlock(let range), .frontMatter(let range): ranges.append(range)
             case .paragraph(_, let inlines), .heading(_, _, _, let inlines), .blockquote(_, let inlines):
                 walk(inlines)
             case .list(_, let items):
@@ -793,6 +793,21 @@ enum MarkdownASTStyler {
                 styleInlines(item.inlines, font: font, ctx: ctx, into: &attrs)
             }
 
+        case .frontMatter(let range):
+            attrs.append((range, [.font: ctx.codeFont, .foregroundColor: ctx.theme.mutedText,
+                                  .paragraphStyle: ctx.codeParagraphStyle, .spellingState: 0]))
+            // Wiki IDs are projected out before parsing. Preserve their
+            // storage attributes even in literal YAML, without styling a link.
+            if ctx.ns.range(of: "[[", options: .literal, range: range).location != NSNotFound {
+                let header = ctx.ns.substring(with: range) as NSString
+                for (relative, isImage) in WikiLinkService.displayLinkRanges(header) {
+                    let link = NSRange(location: range.location + relative.location, length: relative.length)
+                    let opening = isImage ? 3 : 2
+                    guard link.length > opening + 2, let id = ctx.wikiLinkID(link) else { continue }
+                    let name = NSRange(location: link.location + opening, length: link.length - opening - 2)
+                    attrs.append((name, [.wikiLinkID: id]))
+                }
+            }
         case .codeBlock(let range):
             styleCodeBlock(range: range, ctx: ctx, into: &attrs)
         case .thematicBreak(let range):
@@ -1065,7 +1080,7 @@ enum MarkdownASTStyler {
                 for item in items { shrinkInlineMarkers(item.inlines, ctx: ctx, into: &attrs) }
             case .ext(let node):
                 shrinkInlineMarkers(node.inlines, ctx: ctx, into: &attrs)
-            case .codeBlock, .blockLatex, .table, .thematicBreak, .blank:
+            case .frontMatter, .codeBlock, .blockLatex, .table, .thematicBreak, .blank:
                 break
             }
         }

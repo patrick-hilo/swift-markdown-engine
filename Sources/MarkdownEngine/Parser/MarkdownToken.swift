@@ -24,6 +24,7 @@ enum MarkdownTokenKind: Equatable {
     case heading
     /// One blockquote line; `markerRanges[0]` is the `>` run, nesting = count of `>`.
     case blockquote
+    case frontMatter
     case codeBlock
     case inlineCode
     case blockLatex

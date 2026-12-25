@@ -28,6 +28,7 @@ final class DocumentParseState {
     private var tokens: [MarkdownToken] = []
     private var valid = false
     private(set) var footnoteContextChanged = false
+    private(set) var frontMatterChanged = false
     private var footnoteProtectedRanges: [NSRange] = []
     /// Registry fingerprint the stored tokens were computed under; a change
     /// (extension registered/unregistered at runtime) invalidates the splice
@@ -128,6 +129,11 @@ final class DocumentParseState {
             )?.blocks
         }
         let resolvedBlocks = newBlocks ?? BlockParser.computeBlocks(text, registry: registry)
+        frontMatterChanged = wasValid && diff.map {
+            MarkdownFrontMatter.changed(old: prevBlocks.first.flatMap { $0.kind == .frontMatter ? $0.range : nil },
+                                        new: resolvedBlocks.first.flatMap { $0.kind == .frontMatter ? $0.range : nil },
+                                        diff: $0)
+        } == true
         let tBlocks = DispatchTime.now().uptimeNanoseconds
 
         // 3. Tokens: prefix/suffix reuse on the same diff, full fallback.

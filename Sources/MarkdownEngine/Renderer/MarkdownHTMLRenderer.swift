@@ -112,6 +112,10 @@ public enum MarkdownHTMLRenderer {
         case .list(_, let items):
             return renderList(items: items, ns: ns, env: env)
 
+        case .frontMatter(let range):
+            let content = ns.substring(with: range).trimmingCharacters(in: .newlines)
+            return "<pre class=\"frontmatter\">\(escape(content))</pre>"
+
         case .codeBlock(let range):
             return renderCodeBlock(range: range, ns: ns)
 

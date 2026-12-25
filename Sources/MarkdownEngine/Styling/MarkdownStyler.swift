@@ -218,7 +218,7 @@ enum MarkdownStyler {
                   let hi = valid.map({ NSMaxRange($0) }).max() else { return nil }
             return (lo, hi)
         }
-        let codeTokens = classified?.code ?? tokens.filter { $0.kind == .codeBlock || $0.kind == .inlineCode }
+        let codeTokens = classified?.code ?? tokens.filter { $0.kind == .codeBlock || $0.kind == .inlineCode || $0.kind == .frontMatter }
         let baseFont = NSFont(name: fontName, size: fontSize) ?? NSFont.systemFont(ofSize: fontSize)
         let baseDefaultLineHeight = ceil(
             layoutBridge?.defaultLineHeight(for: baseFont)

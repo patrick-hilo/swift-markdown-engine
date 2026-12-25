@@ -332,7 +332,7 @@ extension NativeTextViewCoordinator {
 
         for (index, token) in tokens.enumerated() {
             switch token.kind {
-            case .codeBlock, .inlineCode:
+            case .codeBlock, .inlineCode, .frontMatter:
                 codeTokens.append(token)
                 if token.kind == .codeBlock {
                     codeBlockTokensWithIndices.append((index, token))

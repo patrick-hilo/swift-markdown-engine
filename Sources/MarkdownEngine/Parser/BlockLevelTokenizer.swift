@@ -43,6 +43,9 @@ enum BlockLevelTokenizer {
     /// Block-level tokens for one block substring, dispatched by its kind.
     static func tokens(for kind: BlockKind, in sub: NSString, registry: ExtensionRegistry = .empty) -> [MarkdownToken] {
         switch kind {
+        case .frontMatter:
+            let range = NSRange(location: 0, length: sub.length)
+            return [MarkdownToken(kind: .frontMatter, range: range, contentRange: range, markerRanges: [])]
         case .fencedCode:  return codeBlock(in: sub)
         case .heading:     return heading(in: sub)
         case .blockquote:  return blockquote(in: sub)
