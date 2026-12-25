@@ -328,6 +328,31 @@ struct StagedStylingTests {
         #expect(abs(view.baseContentHeight - exact) < 0.5)
     }
 
+    @Test func firstRevealAfterInvalidatingDistantCodeParagraphs() async throws {
+        let (coordinator, view, scroll) = makeEditor()
+        view.configuration.readingWidth = 560
+        let text = String(repeating: "A paragraph of prose.\n\n```sql\nSELECT 42\nFROM sample\nLIMIT 50;\n```\n\n", count: 950)
+        coordinator.rebuildTextStorageAndStyle(view, from: text)
+        view.recalcOverscroll(for: scroll, debugTag: "open")
+        await pump(coordinator)
+        let tail = (text as NSString).range(of: "LIMIT 50;", options: .backwards)
+        let storage = try #require(view.textStorage)
+        // A single styling transaction touching both ends invalidates the
+        // intervening layout. The code at the tail should appear in one jump.
+        storage.beginEditing()
+        storage.addAttribute(.foregroundColor, value: NSColor.systemRed, range: NSRange(location: 0, length: 1))
+        storage.addAttribute(.foregroundColor, value: NSColor.systemRed, range: tail)
+        storage.endEditing()
+        view.scrollRangeToVisible(NSRange(location: tail.location + 2, length: 0))
+        let tlm = try #require(view.textLayoutManager)
+        let location = try #require(tlm.textContentManager?.location(tlm.documentRange.location, offsetBy: tail.location))
+        let fragment = try #require(tlm.textLayoutFragment(for: location))
+        tlm.ensureLayout(for: fragment.rangeInElement)
+        let line = fragment.layoutFragmentFrame.offsetBy(dx: 0, dy: view.textContainerOrigin.y)
+        #expect(line.intersects(view.visibleRect), "line \(line) outside \(view.visibleRect)")
+        #expect(view.string == text)
+    }
+
     @Test func estimatedHeightFollowsTheLayoutAndARevealReachesTheTail() async {
         let (coordinator, textView, scrollView) = makeEditor()
         textView.configuration.readingWidth = 560   // the engine's own reveal path

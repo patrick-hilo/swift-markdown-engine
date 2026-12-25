@@ -521,68 +521,62 @@ extension NativeTextView {
             PerfTrace.accumulate("revealSettle") { layOutFragments(from: 0, to: upToCaret) }
             raiseEstimatedContentHeight(laidOutThrough: upToCaret, for: scrollView)
         }
-        tlm.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
-            let cv = scrollView.contentView
-            let insetsTop = scrollView.contentInsets.top
-            // Reveal the CARET's line, not the whole layout fragment. An active image/latex embed
-            // renders its block below the source line via paragraphSpacing, so layoutFragmentFrame is
-            // as tall as the image; revealing its maxY would scroll the viewport down by the block
-            // height even though the caret sits on the source line at the top. Frames are text-view-
-            // local; lift by the text view's offset inside the container (the header band).
-            var revealRect = fragment.layoutFragmentFrame
-            // Reveal the ACTUAL caret location's segment (not the stepped-back revealOffset), so a
-            // freshly soft-wrapped last line at the document end still scrolls into view; fall back to
-            // the stepped-back offset only when the true end-of-document has no segment of its own.
-            func caretSegmentRect(fallback: CGRect) -> CGRect {
-                var rect = fallback
-                for segOffset in [min(range.location, docLength), revealOffset] {
-                    guard let segLoc = tlm.textContentManager?.location(tlm.documentRange.location, offsetBy: segOffset) else { continue }
-                    var found = false
-                    tlm.enumerateTextSegments(in: NSTextRange(location: segLoc), type: .standard, options: []) { _, segFrame, _, _ in
-                        if segFrame.height > 0 { rect = segFrame; found = true }   // caret rect = its line, not the block
-                        return false
-                    }
-                    if found { break }
+        let cv = scrollView.contentView
+        let insetsTop = scrollView.contentInsets.top
+        // Settle and scroll outside TextKit's fragment traversal.
+        func caretFrame() -> CGRect? {
+            var line: CGRect?
+            // Use the line segment, since an image's whole fragment may be taller
+            // than the viewport. Try the actual end first for a soft-wrapped line.
+            for offset in [min(range.location, docLength), revealOffset] {
+                guard let location = tlm.textContentManager?.location(tlm.documentRange.location, offsetBy: offset) else { continue }
+                tlm.enumerateTextSegments(in: NSTextRange(location: location), type: .standard, options: []) { _, frame, _, _ in
+                    if frame.height > 0 { line = frame }
+                    return false
                 }
-                return rect
+                if line != nil { break }
             }
-            revealRect = caretSegmentRect(fallback: revealRect)
-            var frame = revealRect.offsetBy(dx: 0, dy: self.frame.origin.y)
-            let visibleTop = cv.bounds.origin.y + insetsTop
-            let visibleBottom = cv.bounds.origin.y + cv.bounds.height
-            let margin: CGFloat = 24
-            if frame.minY < visibleTop || frame.maxY > visibleBottom {
-                // The caret's Y is the sum of the fragment heights above it;
-                // while any of those are estimate-only (a table image estimates
-                // as one text line, ~250pt short), the caret reads far too high
-                // and typing "reveals" upward. Settle layout up to the caret
-                // before trusting an out-of-view verdict — spurious ones then
-                // dissolve, genuine jumps get the correct target. Free when the
-                // caret is already visible (the common per-keystroke case).
-                if let end = tlm.textContentManager?.location(tlm.documentRange.location, offsetBy: min(range.location + 1, docLength)),
-                   let settleRange = NSTextRange(location: tlm.documentRange.location, end: end) {
-                    // O(doc-start → caret) real layout — the prime suspect
-                    // whenever `+reveal` dominates a frame.
-                    PerfTrace.accumulate("revealSettle") { tlm.ensureLayout(for: settleRange) }
+            if line == nil {
+                tlm.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
+                    line = fragment.layoutFragmentFrame
+                    return false
                 }
-                revealRect = caretSegmentRect(fallback: revealRect)
-                frame = revealRect.offsetBy(dx: 0, dy: self.frame.origin.y)
             }
-            let targetY: CGFloat
-            if frame.minY < visibleTop {
-                targetY = frame.minY - insetsTop - margin
-            } else if frame.maxY > visibleBottom {
-                targetY = frame.maxY - cv.bounds.height + margin
-            } else {
-                return false   // already visible (or a spurious verdict, corrected)
-            }
-            PerfTrace.stamp("reveal", 0, "target=\(Int(targetY)) caretY=\(Int(frame.minY)) frameH=\(Int(self.frame.height)) estimated=\(contentHeightIsEstimated)")
-            (scrollView as? ClampedScrollView)?.cancelPendingScrollRestore()
-            cv.scroll(to: NSPoint(x: cv.bounds.origin.x, y: targetY))
-            scrollView.reflectScrolledClipView(cv)
-            (scrollView as? ClampedScrollView)?.clampToInsets()
-            return false
+            return line?.offsetBy(dx: 0, dy: self.frame.origin.y)
         }
+        guard var frame = caretFrame() else { return }
+        if frame.minY < cv.bounds.minY + insetsTop || frame.maxY > cv.bounds.maxY {
+            // Fragment heights above the caret can still be estimates, especially
+            // after a style change. Never walk that prefix for a visible caret.
+            if let end = tlm.textContentManager?.location(tlm.documentRange.location, offsetBy: min(range.location + 1, docLength)),
+               let settleRange = NSTextRange(location: tlm.documentRange.location, end: end) {
+                PerfTrace.accumulate("revealSettle") {
+                    tlm.ensureLayout(for: settleRange)
+                    // After a distant style change TextKit can retain the old
+                    // estimated origin on the destination fragment. Resolve it
+                    // again now that the preceding heights are known.
+                    if let destination = tlm.textLayoutFragment(for: start) {
+                        tlm.ensureLayout(for: destination.rangeInElement)
+                    }
+                }
+                guard let settled = caretFrame() else { return }
+                frame = settled
+            }
+        }
+        let margin: CGFloat = 24
+        let targetY: CGFloat
+        if frame.minY < cv.bounds.minY + insetsTop {
+            targetY = frame.minY - insetsTop - margin
+        } else if frame.maxY > cv.bounds.maxY {
+            targetY = frame.maxY - cv.bounds.height + margin
+        } else {
+            return
+        }
+        PerfTrace.stamp("reveal", 0, "target=\(Int(targetY)) caretY=\(Int(frame.minY)) frameH=\(Int(self.frame.height)) estimated=\(contentHeightIsEstimated)")
+        (scrollView as? ClampedScrollView)?.cancelPendingScrollRestore()
+        cv.scroll(to: NSPoint(x: cv.bounds.origin.x, y: targetY))
+        scrollView.reflectScrolledClipView(cv)
+        (scrollView as? ClampedScrollView)?.clampToInsets()
     }
 
     /// Walk the view hierarchy above the inner scroll view to find the
