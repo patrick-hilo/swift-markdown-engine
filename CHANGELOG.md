@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Verify undo against unchanged ranges directly, preserving exact Unicode spelling on both sides of the edit.
+
 - Skip redundant source reconstruction on undo in documents without wiki links, including decomposed Unicode.
 
 - Avoid multiple full Unicode trims and counts per prose line while recognizing block structure. Preserve the existing whitespace rules.

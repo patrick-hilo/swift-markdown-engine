@@ -107,7 +107,34 @@ extension NativeTextViewCoordinator {
     // The editor must preserve the exact file representation. Compare
     // UTF-16 literally, rejecting most keystrokes by length alone.
     static func sameSource(_ lhs: String, _ rhs: String) -> Bool {
-        lhs.utf16.count == rhs.utf16.count && (lhs as NSString).isEqual(to: rhs)
+        let length = lhs.utf16.count
+        guard length == rhs.utf16.count else { return false }
+        let left = lhs as NSString, right = rhs as NSString
+        if left === right { return true }
+        if length <= 4096 || (lhs.isContiguousUTF8 && rhs.isContiguousUTF8) {
+            return left.isEqual(to: rhs)
+        }
+        return sameUnits(left, at: 0, right, at: 0, length: length)
+    }
+
+    /// Compare known in-bounds UTF-16 ranges, even if a chunk ends
+    /// between surrogates. TextKit can supply a non-contiguous NSString
+    /// where isEqual(to:) converts the entire document on each call.
+    static func sameUnits(_ lhs: NSString, at a: Int, _ rhs: NSString, at b: Int, length: Int) -> Bool {
+        guard length > 0 else { return true }
+        let size = min(length, 4096)
+        return withUnsafeTemporaryAllocation(of: unichar.self, capacity: 2 * size) { buffer in
+            let l = buffer.baseAddress!, r = l.advanced(by: size)
+            var offset = 0
+            while offset < length {
+                let count = min(size, length - offset)
+                lhs.getCharacters(l, range: NSRange(location: a + offset, length: count))
+                rhs.getCharacters(r, range: NSRange(location: b + offset, length: count))
+                if memcmp(l, r, count * MemoryLayout<unichar>.stride) != 0 { return false }
+                offset += count
+            }
+            return true
+        }
     }
 
     /// The one place the display text reaches the `text` binding. The write is

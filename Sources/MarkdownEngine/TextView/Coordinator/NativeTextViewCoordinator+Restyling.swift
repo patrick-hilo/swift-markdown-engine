@@ -302,9 +302,8 @@ extension NativeTextViewCoordinator {
             // O(1) hit: nothing has edited the storage since the cached parse.
             if cachedParseGeneration == parseGeneration { return cachedParsedDocument }
             // Generation moved but the text may still be identical (e.g. an
-            // attribute-only pass): confirm via NSString.isEqual (a byte
-            // compare — the bridged Swift `==` walked 139k chars per keystroke).
-            if let cachedParsedText, (cachedParsedText as NSString).isEqual(to: text) {
+            // attribute-only pass). Confirm the exact source before reuse.
+            if let cachedParsedText, Self.sameSource(cachedParsedText, text) {
                 cachedParseGeneration = parseGeneration
                 return cachedParsedDocument
             }
@@ -501,8 +500,8 @@ extension NativeTextViewCoordinator {
     /// every untouched paragraph. Limit this path to one simple line.
     func adoptRestoredParagraph(_ source: String, in view: NativeTextView) -> Bool {
         guard !configuration.rawSourceMode, !isWritingToolsActive, !stagedStylingActive, !view.hasMarkedText(),
-              wikiLinkMetadata.isEmpty, (lastComputedStorage as NSString).isEqual(to: lastSyncedText),
-              (view.string as NSString).isEqual(to: source) else { return false }
+              wikiLinkMetadata.isEmpty, Self.sameSource(lastComputedStorage, lastSyncedText),
+              Self.sameSource(view.string, source) else { return false }
         let old = lastSyncedText as NSString, new = source as NSString
         let selection = view.selectedRange()
         guard selection.location != NSNotFound, NSMaxRange(selection) <= new.length else { return false }
@@ -542,7 +541,9 @@ extension NativeTextViewCoordinator {
         let replacement = new.substring(with: line)
         let original = old.substring(with: prior)
         guard let before = shape(original), let after = shape(replacement), before == after,
-              new.isEqual(to: old.replacingCharacters(in: prior, with: replacement)) else { return false }
+              Self.sameUnits(old, at: 0, new, at: 0, length: line.location),
+              Self.sameUnits(old, at: NSMaxRange(prior), new, at: NSMaxRange(line),
+                             length: new.length - NSMaxRange(line)) else { return false }
         let kind: BlockKind = before.level == 0 ? .paragraph : .heading
         parseGeneration &+= 1
         let parsed = parsedDocument(for: source)

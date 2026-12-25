@@ -27,6 +27,31 @@ struct RestoredParagraphTests {
         return true
     }
 
+    @Test func longTextComparisonIsLiteralAtEveryBufferBoundary() {
+        let start = String(repeating: "α", count: 4095)
+        let value = start + "📎 e\u{301}\u{327}" + String(repeating: "x", count: 28000)
+        let bridged = NSTextStorage(string: value).string
+        #expect(NativeTextViewCoordinator.sameSource(value, bridged))
+        #expect(NativeTextViewCoordinator.sameSource(bridged, value))
+        #expect(!NativeTextViewCoordinator.sameSource(bridged, value + "x"))
+        #expect(!NativeTextViewCoordinator.sameSource(bridged, String(value.dropLast()) + "y"))
+        let reordered = start + "📎 e\u{327}\u{301}" + String(repeating: "x", count: 28000)
+        #expect(value == reordered)
+        #expect(!NativeTextViewCoordinator.sameSource(bridged, reordered))
+        #expect(!NativeTextViewCoordinator.sameSource(value, reordered))
+        #expect(!NativeTextViewCoordinator.sameSource(bridged, value.replacingOccurrences(of: "📎", with: "📍")))
+    }
+
+    @Test func rejectsAnUnseenEditBeforeOrAfterTheRestoredLine() {
+        let prefix = String(repeating: "line 📎\n\n", count: 550)
+        let previous = prefix + "Old\n\n" + prefix
+        let now = prefix + "New words\n\n" + prefix
+        let selection = (prefix as NSString).length + 3
+        #expect(adopt(previous, now, selection: selection))
+        #expect(!adopt(previous, "L" + now.dropFirst(), selection: selection))
+        #expect(!adopt(previous, now.dropLast(3) + "📍\n\n", selection: selection))
+    }
+
     @Test func acceptsOrdinaryTextInEitherDirection() {
         let start = "A line\n\n# Section\n"
         let end = "A line again\n\n# Section\n"
