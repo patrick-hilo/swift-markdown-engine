@@ -35,7 +35,18 @@ extension NativeTextView {
         // every preceding fragment. During a staged open use the progressively
         // measured prefix, including while SwiftUI settles the window width.
         // An explicit restoration or the final pass still measures the end.
-        let useEstimate = contentHeightIsEstimated && configuration.heightBehavior == .scrolls && debugTag != "restore"
+        if usesViewportLayout, let length = textStorage?.length {
+            if length < Self.viewportThreshold / 2 || configuration.heightBehavior != .scrolls
+                || !configuration.usesViewportLayoutForLargeDocuments {
+                usesViewportLayout = false
+                estimatedContentHeightFloor = 0
+                pendingFullLayoutMeasure = true
+            } else if abs(length - viewportLength) > 4000 {
+                scheduleViewportHeightUpdate()
+            }
+            viewportLength = length
+        }
+        let useEstimate = tracksEstimatedHeight && configuration.heightBehavior == .scrolls && debugTag != "restore"
         if useEstimate { pendingFullLayoutMeasure = false }
         var forcedFullLayout = pendingFullLayoutMeasure
         var measured = useEstimate
@@ -44,7 +55,7 @@ extension NativeTextView {
         // A viewport jump can make TextKit report a transiently shorter document.
         // Verify a shrink that would cut off the current viewport before resizing:
         // resizing first lets AppKit clamp the clip view to that temporary height.
-        if !forcedFullLayout, !contentHeightIsEstimated,
+        if !forcedFullLayout, !tracksEstimatedHeight,
            measured < baseContentHeight - 0.5,
            measured + activeBottomOverscroll < visibleRect.maxY {
             measured = measuredBaseContentHeight(minimumHeight: lineHeight, forceFullLayout: true)
@@ -478,6 +489,12 @@ extension NativeTextView {
     override func scrollRangeToVisible(_ range: NSRange) {
         // Runs from inside AppKit's post-edit processing — outside every
         // sequential span; accumulate so the frame stops hiding it.
+        let wasRevealing = isRevealingViewport
+        isRevealingViewport = true
+        defer {
+            isRevealingViewport = wasRevealing
+            if usesViewportLayout { lastViewportOrigin = enclosingScrollView?.contentView.bounds.minY ?? 0 }
+        }
         PerfTrace.accumulate("reveal") { revealRangeIfNeeded(range) }
     }
 
@@ -497,7 +514,7 @@ extension NativeTextView {
             return
         }
         // Only the reading column needs manual reveal; default keeps AppKit's native implementation.
-        guard configuration.readingWidth != nil else {
+        guard configuration.readingWidth != nil || usesViewportLayout else {
             super.scrollRangeToVisible(range)
             return
         }
@@ -512,7 +529,9 @@ extension NativeTextView {
             super.scrollRangeToVisible(range)
             return
         }
-        if contentHeightIsEstimated {
+        if usesViewportLayout {
+            prepareViewport(around: revealOffset)
+        } else if contentHeightIsEstimated {
             // A staged open has not laid the document out yet. The enumeration below
             // reads the caret's position once, and a settle inside it does not refresh
             // that reading, so lay out up to the caret first; and grow the frame to the
@@ -545,7 +564,13 @@ extension NativeTextView {
             return line?.offsetBy(dx: 0, dy: self.frame.origin.y)
         }
         guard var frame = caretFrame() else { return }
-        if frame.minY < cv.bounds.minY + insetsTop || frame.maxY > cv.bounds.maxY {
+        if usesViewportLayout {
+            if docLength - revealOffset < 1000, let end = viewportEndHeight() {
+                updateViewportHeight(max(frame.maxY, end), in: scrollView)
+            } else if frame.maxY > estimatedContentHeightFloor {
+                updateViewportHeight(frame.maxY + cv.bounds.height, in: scrollView)
+            }
+        } else if frame.minY < cv.bounds.minY + insetsTop || frame.maxY > cv.bounds.maxY {
             // Fragment heights above the caret can still be estimates, especially
             // after a style change. Never walk that prefix for a visible caret.
             if let end = tlm.textContentManager?.location(tlm.documentRange.location, offsetBy: min(range.location + 1, docLength)),
@@ -577,12 +602,26 @@ extension NativeTextView {
         // Tell TextKit the destination before moving the clip view. Otherwise
         // it can discard the intervening heights, underestimate the document
         // and force a second full layout just to keep the caret in view.
-        if !contentHeightIsEstimated, abs(targetY - cv.bounds.minY) > cv.bounds.height {
+        if !tracksEstimatedHeight, abs(targetY - cv.bounds.minY) > cv.bounds.height {
             _ = tlm.textViewportLayoutController.relocateViewport(to: start)
         }
         cv.scroll(to: NSPoint(x: cv.bounds.origin.x, y: targetY))
         scrollView.reflectScrolledClipView(cv)
         (scrollView as? ClampedScrollView)?.clampToInsets()
+        if usesViewportLayout, docLength - revealOffset < 1000 {
+            // A jump can revise TextKit's estimate of every unvisited
+            // paragraph. Resolve the visible destination in its new coordinate
+            // system before returning, without changing the selection.
+            for _ in 0..<3 {
+                tlm.textViewportLayoutController.layoutViewport()
+                guard let actual = caretFrame() else { break }
+                let end = viewportEndHeight() ?? actual.maxY
+                updateViewportHeight(max(actual.maxY, end), in: scrollView)
+                if actual.minY >= cv.bounds.minY && actual.maxY <= cv.bounds.maxY { break }
+                cv.scroll(to: CGPoint(x: cv.bounds.minX, y: actual.maxY - cv.bounds.height + margin))
+                scrollView.reflectScrolledClipView(cv)
+            }
+        }
     }
 
     /// Walk the view hierarchy above the inner scroll view to find the
@@ -628,7 +667,7 @@ extension NativeTextView {
     /// a bistable frame height; steady-state cost here is an enumeration over
     /// already-laid-out fragments.
     func ensureVisibleLayout() {
-        guard let tlm = textLayoutManager else { return }
+        guard !usesViewportLayout, let tlm = textLayoutManager else { return }
         let visBot = visibleRect.maxY
         tlm.enumerateTextLayoutFragments(from: tlm.documentRange.location, options: [.ensuresLayout]) { fragment in
             fragment.layoutFragmentFrame.minY <= visBot

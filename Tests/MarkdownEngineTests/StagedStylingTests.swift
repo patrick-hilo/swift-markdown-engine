@@ -119,6 +119,47 @@ private func fontSize(_ storage: NSTextStorage, at location: Int) -> CGFloat {
 @Suite("Staged styling of a large document", .serialized)
 struct StagedStylingTests {
 
+    @Test func windowedLayoutFinishesAllStylingAndResetsOnShortDocument() async throws {
+        let (coordinator, view, scroll) = makeEditor()
+        #expect(!view.configuration.usesViewportLayoutForLargeDocuments)
+        view.configuration.usesViewportLayoutForLargeDocuments = true
+        coordinator.configuration = view.configuration
+        let text = String(repeating: "A paragraph with **bold** text and a longer explanation.\n\n", count: 9_000)
+            + "# Final heading\n\nLast words.\n"
+        let length = text.utf16.count
+        #expect(length > NativeTextView.viewportThreshold)
+        coordinator.rebuildTextStorageAndStyle(view, from: text)
+        view.recalcOverscroll(for: scroll, debugTag: "open")
+        #expect(view.usesViewportLayout)
+        await pump(coordinator)
+        #expect(!coordinator.stagedStylingActive)
+        #expect(view.usesViewportLayout)
+        let storage = try #require(view.textStorage)
+        let last = (text as NSString).range(of: "Final heading").location
+        #expect(fontSize(storage, at: last) > fontSize(storage, at: 0))
+        let selection = view.selectedRange()
+        view.scrollToEndOfDocument(nil)
+        #expect(view.selectedRange() == selection)
+        #expect(scroll.contentView.bounds.minY > 0)
+        #expect(view.string == text)
+        coordinator.rebuildTextStorageAndStyle(view, from: "Short")
+        view.recalcOverscroll(for: scroll)
+        #expect(!view.usesViewportLayout)
+        #expect(!view.contentHeightIsEstimated)
+        #expect(view.estimatedContentHeightFloor == 0)
+        #expect(view.frame.height <= scroll.contentView.bounds.height + 1)
+    }
+
+    @Test func windowedLayoutNeverAppliesToAnEmbeddedExpandingEditor() {
+        let (coordinator, view, _) = makeEditor()
+        view.configuration.usesViewportLayoutForLargeDocuments = true
+        view.configuration.heightBehavior = .fitsContent
+        view.string = String(repeating: "x", count: NativeTextView.viewportThreshold)
+        coordinator.beginStagedStyling(.init(initial: NSRange(location: 0, length: 10), pending: []))
+        #expect(!view.usesViewportLayout)
+        coordinator.cancelStagedStyling()
+    }
+
     @Test func planCutsAtBlockEndsAndCoversTheDocument() {
         let blocks = (0..<100).map { Block(kind: .paragraph, range: NSRange(location: $0 * 1_000, length: 1_000)) }
         let plan = NativeTextViewCoordinator.stagedStylingPlan(blocks: blocks, length: 100_000)!

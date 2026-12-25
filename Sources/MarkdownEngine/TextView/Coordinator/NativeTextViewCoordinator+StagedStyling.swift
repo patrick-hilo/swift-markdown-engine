@@ -90,6 +90,10 @@ extension NativeTextViewCoordinator {
             // Seed a conservative scroll range without visiting the last
             // fragment. After the first turn the measured head takes over.
             let length = native.textStorage?.length ?? 0
+            native.usesViewportLayout = native.configuration.usesViewportLayoutForLargeDocuments
+                && native.configuration.heightBehavior == .scrolls
+                && length >= NativeTextView.viewportThreshold
+            native.viewportLength = length
             let font = native.baseFont
             let width = max(native.textContainer?.size.width ?? 0, 240)
             let unitsPerLine = max(width / max(font.pointSize * 0.42, 1), 12)
@@ -109,6 +113,10 @@ extension NativeTextViewCoordinator {
         stagedLayoutEnd = 0
         if let native = textView as? NativeTextView {
             native.contentHeightIsEstimated = false
+            native.usesViewportLayout = false
+            native.viewportLength = 0
+            native.lastViewportOrigin = 0
+            native.pendingViewportSelection = nil
             native.estimatedContentHeightFloor = 0
         }
     }
@@ -178,7 +186,9 @@ extension NativeTextViewCoordinator {
         }
         if let native = textView as? NativeTextView, let scrollView = textView.enclosingScrollView {
             PerfTrace.measure("stagedEstimate") {
-                native.raiseEstimatedContentHeight(laidOutThrough: stagedLayoutEnd, for: scrollView)
+                if !native.usesViewportLayout {
+                    native.raiseEstimatedContentHeight(laidOutThrough: stagedLayoutEnd, for: scrollView)
+                }
             }
         }
         PerfTrace.end()
@@ -191,7 +201,16 @@ extension NativeTextViewCoordinator {
 
     private func ensureStagedLayout(upTo end: Int, in textView: NSTextView) {
         guard end > stagedLayoutEnd else { return }
-        (textView as? NativeTextView)?.layOutFragments(from: stagedLayoutEnd, to: end)
+        if let native = textView as? NativeTextView {
+            // Complete the styling queue, but do not materialize thousands of
+            // offscreen text elements. TextKit shifts all known element ranges
+            // when a single character is inserted at the beginning.
+            let stop = native.usesViewportLayout ? min(end, Self.stagedStylingInitialLength) : end
+            native.layOutFragments(from: stagedLayoutEnd, to: stop)
+            if native.usesViewportLayout, stagedLayoutEnd == 0, let scroll = native.enclosingScrollView {
+                native.raiseEstimatedContentHeight(laidOutThrough: stop, for: scroll)
+            }
+        }
         stagedLayoutEnd = end
     }
 
@@ -202,7 +221,7 @@ extension NativeTextViewCoordinator {
         defer { onDocumentDidOpen?(textView) }
         guard let native = textView as? NativeTextView else { return }
         native.contentHeightIsEstimated = false
-        native.estimatedContentHeightFloor = 0
+        if !native.usesViewportLayout { native.estimatedContentHeightFloor = 0 }
         guard let scrollView = textView.enclosingScrollView else { return }
         // Everything is laid out, so the forced measurement only enumerates; it
         // turns the estimate the open path worked with into the exact height.
@@ -214,10 +233,22 @@ extension NativeTextViewCoordinator {
         if abs(native.tableAvailableWidth - stagedStylingContainerWidth) > 0.5 {
             native.restyleTableParagraphsForWidthChange()
         }
-        native.pendingFullLayoutMeasure = true
+        if native.usesViewportLayout, let length = native.textStorage?.length {
+            native.prepareViewport(around: length / 2)
+        }
+        if native.usesViewportLayout, let height = native.viewportEndHeight() {
+            native.estimatedContentHeightFloor = height
+        }
+        native.pendingFullLayoutMeasure = !native.usesViewportLayout
         native.recalcOverscroll(for: scrollView, debugTag: "staged")
         didEnsureLayoutForCurrentDocument = true
         (scrollView as? ClampedScrollView)?.clampToInsets()
+        if let selection = native.pendingViewportSelection {
+            native.pendingViewportSelection = nil
+            if native.usesViewportLayout, native.selectedRange() == selection {
+                native.scrollRangeToVisible(selection)
+            }
+        }
     }
 
     // MARK: - Viewport
@@ -252,6 +283,7 @@ extension NativeTextViewCoordinator {
         // In `.fitsContent` the inner clip view never scrolls; the page scroller
         // above it is out of reach from here.
         guard let native = textView as? NativeTextView,
+              !native.usesViewportLayout,
               native.configuration.heightBehavior == .scrolls,
               let scrollView = textView.enclosingScrollView,
               let tlm = textView.textLayoutManager,

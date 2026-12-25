@@ -30,12 +30,22 @@ final class NativeTextView: NSTextView {
     var contentHeightIsEstimated = false
     var estimatedContentHeightFloor: CGFloat = 0
 
+    /// A large document can keep an estimated height after all styling is
+    /// complete. This flag is independent of the staging lifecycle.
+    var usesViewportLayout = false
+    var viewportHeightUpdateScheduled = false
+    var viewportLength = 0
+    var isRevealingViewport = false
+    var lastViewportOrigin: CGFloat = 0
+    var pendingViewportSelection: NSRange?
+    var tracksEstimatedHeight: Bool { contentHeightIsEstimated || usesViewportLayout }
+
     /// A scrolling editor uses a top-left origin with literal insets.
     /// Asking AppKit to derive this point when the host changes size calls
     /// ensureLayout for every unstyled paragraph on macOS 27. Use the same
     /// origin until the staged open hands measurement back to AppKit.
     override var textContainerOrigin: NSPoint {
-        if contentHeightIsEstimated, configuration.heightBehavior == .scrolls, isFlipped {
+        if tracksEstimatedHeight, configuration.heightBehavior == .scrolls, isFlipped {
             let insets = textContainerInset
             return NSPoint(x: insets.width, y: insets.height)
         }

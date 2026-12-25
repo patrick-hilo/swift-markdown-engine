@@ -48,6 +48,10 @@ public struct MarkdownEditorConfiguration: Sendable {
     public var textInsets: TextInsets
     /// Centered prose width. nil = full width (default).
     public var readingWidth: CGFloat?
+    /// Keep TextKit layout near the viewport in a large scrolling document.
+    /// Styling and parsing still cover all of the source. Hosts which need a
+    /// precise total height or absolute scroll restoration can keep this off.
+    public var usesViewportLayoutForLargeDocuments: Bool = false
     /// Let rendered tables use the editor width while prose keeps its reading column.
     public var tablesUseAvailableWidth: Bool = false
     /// Edit cell Markdown in place while keeping the surrounding table rendered.

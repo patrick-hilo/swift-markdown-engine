@@ -400,7 +400,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
                 if textView.configuration.readingWidth != nil {
                     textView.centerReadingColumn(forClipWidth: newWidth)
                 }
-                coordinator.didEnsureLayoutForCurrentDocument = false
+                coordinator.didEnsureLayoutForCurrentDocument = textView.usesViewportLayout
                 coordinator.updateCodeBlockSelection(textView: textView)
             }
             // Only react with overscroll recalc when the viewport itself resizes
@@ -429,6 +429,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         coordinator.viewportObservers.append(NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scrollView.contentView, queue: nil) { [weak scrollView, weak textView, weak coordinator] _ in
             guard let scrollView, let textView, let coordinator else { return }
             textView.ensureVisibleLayout()
+            if textView.usesViewportLayout { textView.scheduleViewportHeightUpdate() }
             // Scrolling into text the staged open has not styled yet styles it now; the
             // layout above keeps the anchoring exact, and the draw re-lays the viewport out.
             coordinator.styleStagedChunksAroundViewport(of: textView)
@@ -746,12 +747,22 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         // Debug-only breakdown of the open path, printed like a keystroke frame.
         PerfTrace.begin(docLength: (text as NSString).length)
         PerfTrace.note { "rebuild: switch=\(isNodeSwitch) font=\(fontChanged) raw=\(rawSourceModeChanged) initial=\(!context.coordinator.didInitialFormatting) textDiffers=\(!NativeTextViewCoordinator.sameSource(context.coordinator.lastSyncedText, text))" }
+        // AppKit undo can already have restored the displayed text. A full
+        // style rebuild must not lose the visible caret as estimated paragraph
+        // positions settle. Never bring a scrolled-away selection back.
+        let priorSelection = !isNodeSwitch && !fontChanged && !rawSourceModeChanged
+            ? textView.visibleViewportSelection : nil
         PerfTrace.measure("rebuild") {
             context.coordinator.rebuildTextStorageAndStyle(
                 textView,
                 from: text,
                 invalidateLayout: isNodeSwitch || rawSourceModeChanged
             )
+        }
+        if let priorSelection, textView.usesViewportLayout,
+           priorSelection == textView.selectedRange(),
+           NativeTextViewCoordinator.sameSource(textView.string, text) {
+            textView.pendingViewportSelection = priorSelection
         }
         // A staged open shows the first frame at TextKit's estimated height; the
         // background turns measure the exact height once the document is laid out.
@@ -776,6 +787,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
                 if context.coordinator.stagedStylingActive, savedY > -nsView.contentInsets.top + 0.5 {
                     context.coordinator.drainStagedStyling(textView)
                     textView.pendingFullLayoutMeasure = true
+                    textView.usesViewportLayout = false
                     textView.recalcOverscroll(for: nsView, debugTag: "restore")
                 }
                 nsView.contentView.scroll(to: NSPoint(x: nsView.contentView.bounds.origin.x, y: savedY))
