@@ -192,6 +192,16 @@ struct ExtensionRegistry {
     }
 
     let entries: [Entry]
+    private(set) var recognizesParenMath = false
+    // Avoid visiting every extension at every ordinary prose character.
+    // Colliding character codes fall through to the exact comparison.
+    private var openerMask: UInt64 = 0
+
+    @inline(__always)
+    func canStartSpan(with code: unichar) -> Bool {
+        openerMask & (UInt64(1) &<< Int(code)) != 0
+    }
+
     /// Fenced block rules, in registration order.
     let blockEntries: [BlockEntry]
     /// Directive rules (`@font(size: 18){…}`). Carried here so the directive
@@ -230,6 +240,10 @@ struct ExtensionRegistry {
                 syntax: syntax
             )
         }
+        recognizesParenMath = extensions.contains { $0 is ParenthesizedMathExtension }
+        for entry in entries {
+            if let code = entry.open.first { openerMask |= UInt64(1) &<< Int(code) }
+        }
         self.blockEntries = extensions.compactMap { ext in
             guard let block = ext.block, !block.fence.isEmpty else { return nil }
             return BlockEntry(id: ext.id, fence: block.fence, fenceChars: Array(block.fence.utf16))
@@ -248,6 +262,7 @@ struct ExtensionRegistry {
                               "\(s.parsesContent)", "\(s.requiresNonEmptyContent)",
                               "\(s.rejectsOpenerRun)", "\(s.rejectsCloserRun)", "\(s.isFootnoteReference)"]
                 }
+                if ext is ParenthesizedMathExtension { parts.append("parenMath") }
                 if let b = ext.block {
                     parts += ["b", framed(b.fence)]
                 }

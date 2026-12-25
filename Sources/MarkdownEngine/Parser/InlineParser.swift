@@ -99,7 +99,7 @@ enum InlineParser {
         guard len > 0 else { return [] }
 
         var claimed = scanCodeSpans(ns, len: len)
-        claimed += scanEscapes(ns, len: len, claimed: ClaimedIndex(claimed))
+        claimed += scanEscapes(ns, len: len, claimed: ClaimedIndex(claimed), math: registry.recognizesParenMath)
         claimed += scanLinkFamily(ns, len: len, claimed: ClaimedIndex(claimed), registry: registry)
         let emphasis = resolveEmphasis(ns, len: len, claimed: ClaimedIndex(claimed))
         return buildTree(region: NSRange(location: 0, length: len), spans: claimed + emphasis, ns: ns, registry: registry)
@@ -236,12 +236,18 @@ enum InlineParser {
 
     // MARK: - 2. Backslash escapes (claimed → escaped chars are inert everywhere)
 
-    private static func scanEscapes(_ ns: NSString, len: Int, claimed: ClaimedIndex) -> [Span] {
+    private static func scanEscapes(_ ns: NSString, len: Int, claimed: ClaimedIndex, math: Bool) -> [Span] {
         var claimed = claimed
         var spans: [Span] = []
         var i = 0
         while i < len - 1 {
             if ns.character(at: i) == backslash, !claimed.contains(i), isAsciiPunctuationChar(ns.character(at: i + 1)) {
+                if math, ns.character(at: i + 1) == lparen,
+                   let span = matchParenthesizedMath(ns, len, start: i), !claimed.overlaps(span.fullRange) {
+                    spans.append(span)
+                    i = NSMaxRange(span.fullRange)
+                    continue
+                }
                 spans.append(.escape(
                     range: NSRange(location: i, length: 2),
                     character: NSRange(location: i + 1, length: 1),
@@ -319,6 +325,7 @@ enum InlineParser {
         // the math heuristic) falls through here, so an extension sharing a
         // built-in's first character is still reachable.
         let c = ns.character(at: i)
+        guard registry.canStartSpan(with: c) else { return nil }
         for entry in registry.entries where entry.open.first == c {
             if entry.syntax.isFootnoteReference, registry.footnoteExcludedRanges.contains(where: { NSLocationInRange(i, $0) }) { continue }
             if let span = matchExtensionSpan(ns, len, start: i, entry: entry) { return span }
@@ -475,6 +482,30 @@ enum InlineParser {
                 NSRange(location: closeParen, length: 1),
             ]
         )
+    }
+
+    /// Unclosed, multiline or nested openers stay escapes. Stop at a new
+    /// opener so scanning a line full of unclosed delimiters remains linear.
+    private static func matchParenthesizedMath(_ ns: NSString, _ len: Int, start: Int) -> Span? {
+        var index = start + 2
+        while index + 1 < len {
+            let code = ns.character(at: index)
+            if code == newline || code == 13 { return nil }
+            if code != backslash { index += 1; continue }
+            let next = ns.character(at: index + 1)
+            if next == lparen || next == newline || next == 13 { return nil }
+            if next == rparen {
+                let content = NSRange(location: start + 2, length: index - start - 2)
+                guard isInlineMathContent(ns.substring(with: content)) else { return nil }
+                return .inlineLatex(
+                    range: NSRange(location: start, length: index + 2 - start),
+                    content: content,
+                    markers: [NSRange(location: start, length: 2), NSRange(location: index, length: 2)]
+                )
+            }
+            index += 2
+        }
+        return nil
     }
 
     /// `$ math $` — single dollars, content has no `$`, passes the math heuristic.

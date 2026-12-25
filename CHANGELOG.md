@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Recognize `\(…\)` math with an opt-in extension and skip unrelated extension scans in ordinary prose. Preserve ordinary escapes and unclosed pairs.
+
 - Offer a clickable `[TOC]` preview and optional matching anchors in HTML. Update links on source edits without rewriting the marker.
 
 - Add an optional memory-only SwiftMath vector renderer with separate display and inline styles. Preserve the existing renderer protocol via a default block implementation.

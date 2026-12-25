@@ -132,7 +132,7 @@ extension MarkdownStyler {
                             attrs.append((restRange, [
                                 .foregroundColor: NSColor.clear,
                                 .font: ctx.latexMarkerFont,
-                                .kern: -markerFontWidth(restText)
+                                .kern: -markerFontWidth(restText) / CGFloat(restRange.length)
                             ]))
                         }
                     }
@@ -141,12 +141,14 @@ extension MarkdownStyler {
                     attrs.append((openMarker, [
                         .font: ctx.latexMarkerFont,
                         .foregroundColor: NSColor.clear,
-                        .kern: -tinyDollarWidth
+                        .kern: openMarker.length == 1 ? -tinyDollarWidth :
+                            -hiddenRunKern(ctx.nsText.substring(with: openMarker), font: ctx.latexMarkerFont)
                     ]))
                     let closeMarker = token.markerRanges[1]
                     attrs.append((closeMarker, [
                         .foregroundColor: NSColor.clear,
-                        .kern: -baseDollarWidth
+                        .kern: closeMarker.length == 1 ? -baseDollarWidth :
+                            -hiddenRunKern(ctx.nsText.substring(with: closeMarker), font: ctx.baseFont)
                     ]))
                 } else {
                     for markerRange in token.markerRanges {
