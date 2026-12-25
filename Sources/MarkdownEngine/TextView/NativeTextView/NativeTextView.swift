@@ -33,6 +33,9 @@ final class NativeTextView: NSTextView {
     /// A large document can keep an estimated height after all styling is
     /// complete. This flag is independent of the staging lifecycle.
     var usesViewportLayout = false
+    /// Offset requested before the tail had a stable height. Stop following
+    /// it as soon as the reader moves the clip view or edits the document.
+    var stagedRevealAnchor: (offset: Int, origin: CGFloat)?
     var viewportHeightUpdateScheduled = false
     var viewportLength = 0
     var isRevealingViewport = false

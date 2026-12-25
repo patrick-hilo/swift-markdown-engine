@@ -529,7 +529,13 @@ extension NativeTextView {
             super.scrollRangeToVisible(range)
             return
         }
+        let earlyJump = usesViewportLayout && contentHeightIsEstimated
+            && revealOffset > NativeTextViewCoordinator.stagedStylingInitialLength
         if usesViewportLayout {
+            stagedRevealAnchor = nil
+            if earlyJump {
+                (delegate as? NativeTextViewCoordinator)?.styleStagedChunks(of: self, around: NSRange(location: revealOffset, length: 1))
+            }
             prepareViewport(around: revealOffset)
         } else if contentHeightIsEstimated {
             // A staged open has not laid the document out yet. The enumeration below
@@ -542,6 +548,9 @@ extension NativeTextView {
         }
         let cv = scrollView.contentView
         let insetsTop = scrollView.contentInsets.top
+        defer {
+            if earlyJump { stagedRevealAnchor = (revealOffset, cv.bounds.minY) }
+        }
         // Settle and scroll outside TextKit's fragment traversal.
         func caretFrame() -> CGRect? {
             var line: CGRect?
@@ -590,7 +599,10 @@ extension NativeTextView {
         }
         let margin: CGFloat = 24
         let targetY: CGFloat
-        if frame.minY < cv.bounds.minY + insetsTop {
+        // Leave room on both sides for font and width changes on first draw.
+        if earlyJump, frame.minY < cv.bounds.minY + insetsTop || frame.maxY > cv.bounds.maxY {
+            targetY = max(0, frame.midY - cv.bounds.height / 2)
+        } else if frame.minY < cv.bounds.minY + insetsTop {
             targetY = frame.minY - insetsTop - margin
         } else if frame.maxY > cv.bounds.maxY {
             targetY = frame.maxY - cv.bounds.height + margin
@@ -608,17 +620,20 @@ extension NativeTextView {
         cv.scroll(to: NSPoint(x: cv.bounds.origin.x, y: targetY))
         scrollView.reflectScrolledClipView(cv)
         (scrollView as? ClampedScrollView)?.clampToInsets()
-        if usesViewportLayout, docLength - revealOffset < 1000 {
+        if usesViewportLayout, earlyJump || (!contentHeightIsEstimated && docLength - revealOffset < 1000) {
             // A jump can revise TextKit's estimate of every unvisited
             // paragraph. Resolve the visible destination in its new coordinate
             // system before returning, without changing the selection.
-            for _ in 0..<3 {
+            for _ in 0..<(earlyJump ? 5 : 3) {
                 tlm.textViewportLayoutController.layoutViewport()
                 guard let actual = caretFrame() else { break }
-                let end = viewportEndHeight() ?? actual.maxY
+                let end = earlyJump
+                    ? max(estimatedContentHeightFloor, actual.maxY + cv.bounds.height)
+                    : (viewportEndHeight() ?? actual.maxY)
                 updateViewportHeight(max(actual.maxY, end), in: scrollView)
                 if actual.minY >= cv.bounds.minY && actual.maxY <= cv.bounds.maxY { break }
-                cv.scroll(to: CGPoint(x: cv.bounds.minX, y: actual.maxY - cv.bounds.height + margin))
+                let adjustedY = earlyJump ? max(0, actual.midY - cv.bounds.height / 2) : actual.maxY - cv.bounds.height + margin
+                cv.scroll(to: CGPoint(x: cv.bounds.minX, y: adjustedY))
                 scrollView.reflectScrolledClipView(cv)
             }
         }

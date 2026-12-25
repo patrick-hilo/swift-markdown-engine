@@ -119,6 +119,55 @@ private func fontSize(_ storage: NSTextStorage, at location: Int) -> CGFloat {
 @Suite("Staged styling of a large document", .serialized)
 struct StagedStylingTests {
 
+    @Test func earlyRevealStylesTheDestinationWithoutMovingTheSelection() async throws {
+        let (coordinator, view, scroll) = makeEditor()
+        view.configuration.usesViewportLayoutForLargeDocuments = true
+        coordinator.configuration = view.configuration
+        let text = String(repeating: "A paragraph with **bold** text and a longer explanation.\n\n", count: 9_000)
+            + "## Final heading\n\nLast words.\n"
+        coordinator.rebuildTextStorageAndStyle(view, from: text)
+        view.recalcOverscroll(for: scroll, debugTag: "open")
+        let storage = try #require(view.textStorage)
+        let target = (text as NSString).range(of: "Final heading")
+        #expect(view.usesViewportLayout && coordinator.stagedStylingActive)
+        let selection = view.selectedRange()
+        let plainSize = fontSize(storage, at: 0)
+        #expect(fontSize(storage, at: target.location) == plainSize)
+        view.scrollRangeToVisible(target)
+        #expect(fontSize(storage, at: target.location) > plainSize)
+        #expect(scroll.contentView.bounds.minY > 0)
+        #expect(view.selectedRange() == selection)
+        #expect(!coordinator.stagedStylingPending.isEmpty)
+        await pump(coordinator)
+        #expect(!coordinator.stagedStylingActive)
+        #expect(view.selectedRange() == selection)
+        let manager = try #require(view.textLayoutManager)
+        let at = try #require(manager.textContentManager?.location(manager.documentRange.location, offsetBy: target.location))
+        let fragment = try #require(manager.textLayoutFragment(for: at))
+        manager.ensureLayout(for: fragment.rangeInElement)
+        #expect(fragment.layoutFragmentFrame.offsetBy(dx: 0, dy: view.textContainerOrigin.y).intersects(view.visibleRect))
+        #expect(view.string == text)
+    }
+
+    @Test func scrollingAwayDuringAnEarlyRevealTakesPrecedence() async throws {
+        let (coordinator, view, scroll) = makeEditor()
+        view.configuration.usesViewportLayoutForLargeDocuments = true
+        coordinator.configuration = view.configuration
+        let text = String(repeating: "A paragraph with a **bold** word and a longer explanation.\n\n", count: 9_000)
+            + "## Final heading\n\nLast words.\n"
+        coordinator.rebuildTextStorageAndStyle(view, from: text)
+        view.recalcOverscroll(for: scroll, debugTag: "open")
+        let target = (text as NSString).range(of: "Final heading")
+        view.scrollRangeToVisible(target)
+        #expect(scroll.contentView.bounds.minY > 0)
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+        await pump(coordinator)
+        #expect(!coordinator.stagedStylingActive)
+        #expect(abs(scroll.contentView.bounds.minY) < 1)
+        #expect(view.string == text)
+    }
+
     @Test func windowedLayoutFinishesAllStylingAndResetsOnShortDocument() async throws {
         let (coordinator, view, scroll) = makeEditor()
         #expect(!view.configuration.usesViewportLayoutForLargeDocuments)

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Keep a requested heading visible while opening a large document, releasing the anchor on edits and manual scrolling.
+
 - Avoid formatting a combined string for each parser cache lookup and shifting thousands of entries on eviction. Keep source offsets exact across Unicode spellings.
 
 - Keep changes to local emphasis markers within the restored block on undo, including unpaired delimiters.

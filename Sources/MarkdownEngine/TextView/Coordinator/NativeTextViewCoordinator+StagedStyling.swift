@@ -86,6 +86,7 @@ extension NativeTextViewCoordinator {
         stagedStylingActive = true
         stagedStylingContainerWidth = (textView as? NativeTextView)?.tableAvailableWidth ?? textView?.textContainer?.size.width ?? 0
         if let native = textView as? NativeTextView {
+            native.stagedRevealAnchor = nil
             native.contentHeightIsEstimated = true
             // Seed a conservative scroll range without visiting the last
             // fragment. After the first turn the measured head takes over.
@@ -113,6 +114,7 @@ extension NativeTextViewCoordinator {
         stagedLayoutEnd = 0
         if let native = textView as? NativeTextView {
             native.contentHeightIsEstimated = false
+            native.stagedRevealAnchor = nil
             native.usesViewportLayout = false
             native.viewportLength = 0
             native.lastViewportOrigin = 0
@@ -191,12 +193,28 @@ extension NativeTextViewCoordinator {
                 }
             }
         }
+        maintainStagedTarget(textView)
         PerfTrace.end()
         if stagedStylingPending.isEmpty, stagedLayoutEnd >= length {
             finishStagedStyling(textView)
         } else {
             scheduleStagedStylingTurn()
         }
+    }
+
+    /// Restyling above a remote destination changes TextKit's estimated Y.
+    /// A remote jump must follow the character, never the estimate.
+    private func maintainStagedTarget(_ textView: NSTextView) {
+        guard let native = textView as? NativeTextView, let anchor = native.stagedRevealAnchor,
+              let clip = native.enclosingScrollView?.contentView else { return }
+        guard abs(clip.bounds.minY - anchor.origin) < 1 else {
+            native.stagedRevealAnchor = nil
+            return
+        }
+        // A newly measured head changes the height estimate. Resolve the
+        // visible elements in that coordinate system before testing the target.
+        native.textLayoutManager?.textViewportLayoutController.layoutViewport()
+        native.scrollRangeToVisible(NSRange(location: anchor.offset, length: 0))
     }
 
     private func ensureStagedLayout(upTo end: Int, in textView: NSTextView) {
@@ -243,6 +261,8 @@ extension NativeTextViewCoordinator {
         native.recalcOverscroll(for: scrollView, debugTag: "staged")
         didEnsureLayoutForCurrentDocument = true
         (scrollView as? ClampedScrollView)?.clampToInsets()
+        maintainStagedTarget(textView)
+        native.stagedRevealAnchor = nil
         if let selection = native.pendingViewportSelection {
             native.pendingViewportSelection = nil
             if native.usesViewportLayout, native.selectedRange() == selection {
@@ -258,6 +278,11 @@ extension NativeTextViewCoordinator {
     func styleStagedChunksAroundViewport(of textView: NSTextView) {
         guard stagedStylingActive, !stagedStylingPending.isEmpty, !isKeepingViewportAnchor,
               let visible = visibleCharacterRange(of: textView) else { return }
+        styleStagedChunks(of: textView, around: visible)
+    }
+
+    func styleStagedChunks(of textView: NSTextView, around visible: NSRange) {
+        guard stagedStylingActive, !stagedStylingPending.isEmpty, !isKeepingViewportAnchor else { return }
         let margin = Self.stagedStylingViewportMargin
         let window = NSRange(location: max(0, visible.location - margin),
                              length: visible.length + 2 * margin)
@@ -369,6 +394,14 @@ extension NativeTextViewCoordinator {
         let origin = textView.textContainerOrigin
         let top = CGPoint(x: 0, y: rect.minY - origin.y)
         let bottom = CGPoint(x: 0, y: rect.maxY - origin.y)
+        if (textView as? NativeTextView)?.usesViewportLayout == true {
+            // A point lookup can miss indented content. Never expand a miss
+            // to the entire unstyled document on the foreground thread.
+            guard let window = tlm.textViewportLayoutController.viewportRange else { return nil }
+            let start = tlm.offset(from: tlm.documentRange.location, to: window.location)
+            let end = tlm.offset(from: tlm.documentRange.location, to: window.endLocation)
+            return end >= start ? NSRange(location: start, length: end - start) : nil
+        }
         let start = tlm.textLayoutFragment(for: top)?.rangeInElement.location ?? tlm.documentRange.location
         let end = tlm.textLayoutFragment(for: bottom)?.rangeInElement.endLocation ?? tlm.documentRange.endLocation
         let from = tlm.offset(from: tlm.documentRange.location, to: start)
@@ -393,6 +426,7 @@ extension NativeTextViewCoordinator {
         wholeDocumentRestyled: Bool
     ) {
         guard stagedStylingActive else { return }
+        (textView as? NativeTextView)?.stagedRevealAnchor = nil
         if wholeDocumentRestyled {
             stagedStylingPending = []
             return

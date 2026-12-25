@@ -61,16 +61,20 @@ extension NativeTextView: MarkdownViewportLayout {
     /// Reconcile after AppKit has applied the scroll. Never change selection
     /// when dragging a scroller, and do not recursively chase frame updates.
     func scheduleViewportHeightUpdate() {
-        guard usesViewportLayout, !viewportHeightUpdateScheduled, !isRevealingViewport else { return }
-        if pendingViewportSelection != nil, let event = NSApp.currentEvent,
+        guard usesViewportLayout, !isRevealingViewport else { return }
+        if pendingViewportSelection != nil || stagedRevealAnchor != nil, let event = NSApp.currentEvent,
            event.type == .scrollWheel || event.type == .leftMouseDragged {
             pendingViewportSelection = nil
+            stagedRevealAnchor = nil
         }
+        // While styling is active the coordinator owns the estimate. A
+        // simultaneous fraction-based correction would move an anchored jump.
+        guard !contentHeightIsEstimated, !viewportHeightUpdateScheduled else { return }
         viewportHeightUpdateScheduled = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             defer { self.viewportHeightUpdateScheduled = false }
-            guard self.usesViewportLayout, let scroll = self.enclosingScrollView,
+            guard self.usesViewportLayout, !self.contentHeightIsEstimated, let scroll = self.enclosingScrollView,
                   let manager = self.textLayoutManager, let length = self.textStorage?.length,
                   length > 0 else { return }
             let clip = scroll.contentView
