@@ -5,7 +5,7 @@
 //  Created by Luca Chen on 07.07.26.
 //
 
-import Foundation
+import AppKit
 import Testing
 @testable import MarkdownEngine
 
@@ -19,6 +19,19 @@ struct WikiLinkIncrementalTests {
         let storage = "Hello [[Note|abc123]] world"
         let state = WikiLinkService.makeDisplayState(from: storage)
         return (state.display, storage, state.metadata)
+    }
+
+    @Test func bracketScansMatchLiteralSearchAcrossTextKitBuffers() {
+        for offset in [0, 1, 4094, 4095, 4096, 8191] {
+            for suffix in ["", "[", "]", "[[", "[^", "[[^a]", "[📎[", "[↑", "〔〔", "^[["] {
+                let value = String(repeating: "α", count: offset) + suffix
+                for text in [value, NSTextStorage(string: value).string] {
+                    let ns = value as NSString
+                    #expect(BracketMarker.wiki.occurs(in: text) == (ns.range(of: "[[", options: .literal).location != NSNotFound))
+                    #expect(BracketMarker.footnote.occurs(in: text) == (ns.range(of: "[^", options: .literal).location != NSNotFound))
+                }
+            }
+        }
     }
 
     @Test func literalBracketsAndBridgedUnicodeKeepTheirStorageOffsets() {

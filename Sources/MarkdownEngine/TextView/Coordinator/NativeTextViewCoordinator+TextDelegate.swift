@@ -53,7 +53,7 @@ extension NativeTextViewCoordinator {
             let source = view.string
             let hasHeader = source.hasPrefix("---") || self.cachedParsedText?.hasPrefix("---") == true
             guard hasHeader || (self.cachedExtensionRegistry.entries.contains(where: { $0.syntax.isFootnoteReference })
-                && (source.contains("[^") || self.cachedParsedText?.contains("[^") == true)) else { return }
+                && (BracketMarker.footnote.occurs(in: source) || self.cachedParsedText.map(BracketMarker.footnote.occurs(in:)) == true)) else { return }
             // Undo can restore source without a delegate edit. Reuse the normal
             // parse-state context comparison; ordinary undo needs no global style pass.
             self.parseGeneration &+= 1
@@ -75,7 +75,7 @@ extension NativeTextViewCoordinator {
     /// content. Returns `true` if a stack was cleared.
     @discardableResult
     func invalidateUndoIfContentDiverged(for documentId: String, incomingText: String) -> Bool {
-        guard let snapshot = undoContentSnapshots[documentId], snapshot != incomingText else {
+        guard let snapshot = undoContentSnapshots[documentId], !Self.sameSource(snapshot, incomingText) else {
             return false
         }
         undoManagers[documentId]?.removeAllActions()

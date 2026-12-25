@@ -58,6 +58,14 @@ struct PerDocumentUndoTests {
         #expect(!m.canUndo) // diverged → dropped
     }
 
+    @Test func canonicalEquivalenceCannotKeepUndoRangesFromADifferentFile() {
+        let c = makeCoordinator(), manager = populatedManager()
+        c.undoManagers["A"] = manager
+        c.undoContentSnapshots["A"] = "Café"
+        #expect(c.invalidateUndoIfContentDiverged(for: "A", incomingText: "Cafe\u{301}"))
+        #expect(!manager.canUndo)
+    }
+
     @Test("No snapshot (first visit) never clears")
     func noSnapshotNeverClears() {
         let c = makeCoordinator()

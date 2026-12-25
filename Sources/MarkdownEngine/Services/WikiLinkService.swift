@@ -69,7 +69,7 @@ public enum WikiLinkService {
         // TextKit supplies a bridged string. Counting graphemes as an
         // allocation hint walks the whole buffer, even on a native undo
         // with no transformed links. The regex requires two literal brackets.
-        guard nsStorage.range(of: "[[", options: .literal).location != NSNotFound else {
+        guard BracketMarker.wiki.occurs(in: storageText) else {
             return (storageText, [:])
         }
         let fullRange = NSRange(location: 0, length: nsStorage.length)
@@ -137,7 +137,7 @@ public enum WikiLinkService {
     ) -> (storage: String, metadata: [RangeKey: LinkMetadata]) {
         let nsDisplay = displayText as NSString
         // No `[[` anywhere → storage == display; skip the O(document) rebuild.
-        if nsDisplay.range(of: "[[", options: .literal).location == NSNotFound {
+        if !BracketMarker.wiki.occurs(in: displayText) {
             return (displayText, [:])
         }
         var storage = ""
