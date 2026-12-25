@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Keep changes to local emphasis markers within the restored block on undo, including unpaired delimiters.
+
 - Keep undo local before an unchanged inline link in a paragraph or ATX heading, including after a long scroll.
 
 - Scan for wiki links and footnotes without normalizing the document. Discard stale undo ranges if a reloaded file uses different Unicode units.

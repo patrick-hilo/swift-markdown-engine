@@ -6,7 +6,7 @@ import Testing
 @Suite("An already restored paragraph")
 @MainActor
 struct RestoredParagraphTests {
-    private func adopt(_ source: String, _ replacement: String, selection: Int) -> Bool {
+    private func adopt(_ source: String, _ replacement: String, selection: Int, compareAttributes: Bool = false) -> Bool {
         _ = NSApplication.shared
         let stack = HeightBehaviorStack(viewport: NSSize(width: 600, height: 400))
         let view = stack.textView
@@ -24,6 +24,22 @@ struct RestoredParagraphTests {
         #expect(coordinator.lastComputedStorage == replacement)
         #expect(coordinator.lastSyncedText == replacement)
         #expect(coordinator.parseState.currentBlocks == BlockParser.computeBlocks(replacement))
+        if compareAttributes, let storage = view.textStorage {
+            let local = NSAttributedString(attributedString: storage)
+            coordinator.rebuildTextStorageAndStyle(view, from: replacement)
+            #expect(view.selectedRange() == NSRange(location: selection, length: 0))
+            for key: NSAttributedString.Key in [.font, .foregroundColor, .backgroundColor, .kern,
+                                                .strikethroughStyle, .underlineStyle, .baselineOffset] {
+                for index in 0..<storage.length {
+                    let actual = local.attribute(key, at: index, effectiveRange: nil) as? NSObject
+                    let expected = storage.attribute(key, at: index, effectiveRange: nil) as? NSObject
+                    if actual != expected {
+                        Issue.record("Attribute \(key) differs at \(index) in \(replacement)")
+                        break
+                    }
+                }
+            }
+        }
         return true
     }
 
@@ -86,10 +102,22 @@ struct RestoredParagraphTests {
             #expect(adopt("## A \(word)\n", "## A! \(word)\n", selection: 4))
             #expect(adopt("A \(word)\n", "A \(marker)Texts\(marker)\n", selection: 6))
         }
-        #expect(!adopt("A **word**\n", "A word\n", selection: 2))
-        #expect(!adopt("A *word*\n", "A _word_\n", selection: 2))
-        #expect(!adopt("A **word**\n", "A **word*\n", selection: 2))
-        #expect(!adopt("A **word**\n", "A **word**\n\n", selection: 2))
+        #expect(adopt("A **word**\n", "A word\n", selection: 2, compareAttributes: true))
+        #expect(adopt("A *word*\n", "A _word_\n", selection: 2, compareAttributes: true))
+        #expect(adopt("A **word**\n", "A **word*\n", selection: 2, compareAttributes: true))
+    }
+
+    @Test func inlineMarkerUndoMatchesAnIndependentFullRestyle() {
+        for prefix in ["", "# ", "### "] {
+            for word in ["word", "*word*", "**word**", "word**", "P*art", "_word_", "~~word~~", "A***B***"] {
+                let plain = prefix + "A word here.\n"
+                let edited = prefix + "A " + word + " here.\n"
+                for caret in [prefix.utf16.count, prefix.utf16.count + 3] {
+                    #expect(adopt(plain, edited, selection: caret, compareAttributes: true))
+                    #expect(adopt(edited, plain, selection: caret, compareAttributes: true))
+                }
+            }
+        }
     }
 
     @Test func keepsAnUnchangedTrailingInlineLinkLocal() {

@@ -511,9 +511,9 @@ extension NativeTextViewCoordinator {
         guard prior.location == line.location, prior.length <= 4096,
               old.length - prior.length == new.length - line.length else { return false }
 
-        // Changing a heading's words is local too. A level change, a new
-        // marker or a different line ending must still take the rebuild path.
-        func shape(_ line: String) -> (level: Int, ending: Character?, markers: [String], link: [UInt8])? {
+        // Inline emphasis is scoped to the block we restyle below. Keep
+        // the block type, heading level and line ending identical.
+        func shape(_ line: String) -> (level: Int, ending: Character?, link: [UInt8])? {
             var body = line[...]
             let ending = body.last?.isNewline == true ? body.removeLast() : nil
             let level = body.prefix { $0 == "#" }.count
@@ -537,19 +537,8 @@ extension NativeTextViewCoordinator {
                 link = Array(tail.utf8)
                 body = body[..<opener]
             }
-            var markers: [String] = []
-            var inMarker = false
-            for character in body {
-                if "*_~".contains(character) {
-                    if !inMarker { markers.append("") }
-                    markers[markers.count - 1].append(character)
-                    inMarker = true
-                } else {
-                    guard character.isLetter || character.isNumber || " .,:;!?".contains(character) else { return nil }
-                    inMarker = false
-                }
-            }
-            return (level, ending, markers, link)
+            guard body.allSatisfy({ $0.isLetter || $0.isNumber || " .,:;!?*_~".contains($0) }) else { return nil }
+            return (level, ending, link)
         }
         let replacement = new.substring(with: line)
         let original = old.substring(with: prior)
