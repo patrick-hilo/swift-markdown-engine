@@ -224,6 +224,14 @@ public enum WikiLinkService {
         let probe = nsDisplay.substring(with: NSRange(location: probeStart, length: probeEnd - probeStart))
         if probe.contains("[[") || probe.contains("]]") { return nil }
 
+        // Without any transformed links the edited view already owns the
+        // exact source. A splice would bridge and transcode the entire string
+        // again on every keystroke. Validate lengths before using this path.
+        if previousMetadata.isEmpty {
+            guard nsPrevStorage.length == nsDisplay.length - delta else { return nil }
+            return (displayText, [:])
+        }
+
         // …and no existing link may overlap the edit (old display coordinates;
         // ±3 also rejects edits adjacent to a link's markers).
         let guardRange = NSRange(location: max(0, oldEditRange.location - 3), length: oldEditLength + 6)

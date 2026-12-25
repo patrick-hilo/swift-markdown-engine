@@ -100,6 +100,24 @@ struct WikiLinkIncrementalTests {
         #expect(result == nil)
     }
 
+    @Test func noHiddenLinksKeepTheExactNewUnicodeSource() throws {
+        let prior = String(repeating: "a🙂e\u{301} [text](note.md)\n", count: 120)
+        let change = "⚡️"
+        let current = change + prior
+        let result = try #require(WikiLinkService.updatedStorageState(
+            displayText: current, editedRange: NSRange(location: 0, length: change.utf16.count),
+            changeInLength: change.utf16.count, previousStorage: prior, previousMetadata: [:]))
+        #expect(result.metadata.isEmpty)
+        #expect(result.storage.utf8.elementsEqual(current.utf8))
+    }
+
+    @Test func noMetadataAndInconsistentLengthsRequireAFullRebuild() {
+        let result = WikiLinkService.updatedStorageState(
+            displayText: "Xnew", editedRange: NSRange(location: 0, length: 1), changeInLength: 1,
+            previousStorage: "stale source", previousMetadata: [:])
+        #expect(result == nil)
+    }
+
     @Test func unknownDeltaFallsBack() {
         let (display, storage, meta) = seed()
         let result = WikiLinkService.updatedStorageState(

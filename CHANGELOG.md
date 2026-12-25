@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Reuse the edited display string as storage for pages without hidden link metadata. Rebuild if the expected lengths disagree.
+
 - Keep distant selection styling local to each end. Relocate the TextKit viewport before a long reveal to keep the settled line and avoid a second full layout.
 
 - Reveal the last visible line on the first jump after distant edits. Refresh the target's own position once the intervening fragments have settled.
