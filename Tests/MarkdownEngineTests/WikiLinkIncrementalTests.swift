@@ -21,6 +21,23 @@ struct WikiLinkIncrementalTests {
         return (state.display, storage, state.metadata)
     }
 
+    @Test func literalBracketsAndBridgedUnicodeKeepTheirStorageOffsets() {
+        let prefix = NSMutableString(string: "📎 Cafe\u{301} [title](#link) 〔〔example〕〕 ")
+        let plain = WikiLinkService.makeDisplayState(from: prefix as String) { _ in
+            Issue.record("No wiki target in ordinary prose")
+            return nil
+        }
+        #expect(plain.metadata.isEmpty)
+        #expect(plain.display.utf8.elementsEqual((prefix as String).utf8))
+        let start = prefix.length
+        prefix.append("![[Local|id]]")
+        let linked = WikiLinkService.makeDisplayState(from: prefix as String)
+        #expect(linked.metadata.count == 1)
+        let key = WikiLinkService.RangeKey(NSRange(location: start, length: "![[Local]]".utf16.count))
+        #expect(linked.metadata[key]?.id == "id")
+        #expect(linked.metadata[key]?.storageRange.location == start)
+    }
+
     @Test func appendAfterLinkSplicesStorage() throws {
         let (display, storage, meta) = seed()
         let newDisplay = display + "x"                       // typed "x" at the end

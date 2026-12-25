@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Skip redundant source reconstruction on undo in documents without wiki links, including decomposed Unicode.
+
 - Avoid multiple full Unicode trims and counts per prose line while recognizing block structure. Preserve the existing whitespace rules.
 
 - Add opt-in viewport layout for large scrolling documents. Style all blocks and resolve distant carets on demand. Keep a visible selection through native undo and reflow.
