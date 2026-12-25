@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Use windowed layout earlier in large scrolling editors that explicitly enable it. Cover jumps into the last code block.
+
 - Avoid rescanning the whole buffer for absent footnotes and reference definitions after each keystroke.
 
 - Allow a host to supply separate thumbnails when rendering images embedded in prose, including images nested in links.

@@ -7,7 +7,10 @@ import AppKit
 }
 
 extension NativeTextView: MarkdownViewportLayout {
-    static let viewportThreshold = 500_000
+    // At 300k UTF-16 units even a medium-sized document can have
+    // thousands of code lines. A complete layout would keep those
+    // fragments in the edit path after a single jump.
+    static let viewportThreshold = 300_000
     private static let layoutMargin = 8_000
 
     var visibleViewportSelection: NSRange? {

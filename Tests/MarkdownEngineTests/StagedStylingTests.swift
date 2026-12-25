@@ -168,6 +168,31 @@ struct StagedStylingTests {
         #expect(view.string == text)
     }
 
+    @Test func codeHeavyMediumDocumentUsesPartialLayoutAndCanRevealFinalBlock() async throws {
+        let (coordinator, view, scroll) = makeEditor()
+        view.configuration.usesViewportLayoutForLargeDocuments = true
+        coordinator.configuration = view.configuration
+        let function = "func result(_ input: Int) -> Int { return input + 1 }\n"
+        let block = "## Section\n\n```swift\n" + String(repeating: function, count: 25) + "```\n\n"
+        let text = String(repeating: block, count: 300) + "# Towards the end\n\nLast body.\n"
+        #expect((400_000...440_000).contains(text.utf16.count))
+        coordinator.rebuildTextStorageAndStyle(view, from: text)
+        view.recalcOverscroll(for: scroll, debugTag: "open")
+        #expect(view.usesViewportLayout)
+        await pump(coordinator)
+        #expect(!coordinator.stagedStylingActive)
+        let target = (text as NSString).range(of: "return input", options: .backwards)
+        view.setSelectedRange(NSRange(location: target.location, length: 0))
+        view.scrollRangeToVisible(view.selectedRange())
+        let layout = try #require(view.textLayoutManager)
+        let at = try #require(layout.textContentManager?.location(layout.documentRange.location, offsetBy: target.location))
+        let fragment = try #require(layout.textLayoutFragment(for: at))
+        layout.ensureLayout(for: fragment.rangeInElement)
+        #expect(fragment.layoutFragmentFrame.offsetBy(dx: 0, dy: view.textContainerOrigin.y).intersects(view.visibleRect))
+        #expect(view.selectedRange().location == target.location)
+        #expect(view.string == text)
+    }
+
     @Test func windowedLayoutFinishesAllStylingAndResetsOnShortDocument() async throws {
         let (coordinator, view, scroll) = makeEditor()
         #expect(!view.configuration.usesViewportLayoutForLargeDocuments)
