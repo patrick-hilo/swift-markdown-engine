@@ -44,6 +44,32 @@ struct FigureHTMLTests {
         #expect(html.contains("class=\"code-figure\""))
     }
 
+    @Test func onlyImagesInTextUseSmallRasterDestinations() {
+        let md = """
+        Text ![A](a.png) with [![B](b.png)](#link) and ![[wiki.png]].
+
+        ![A](a.png)
+
+        [![B](b.png)](#link)
+
+        ![badge](badge.png) ![C](c.png)
+
+        D ![missing](missing.png)
+        """
+        var inline: [String] = []
+        var blocks: [String] = []
+        let options = MarkdownHTMLRenderer.Destinations(image: { blocks.append($0); return "big" },
+            inlineImage: { inline.append($0); return $0 == "missing.png" ? nil : "small" })
+        let html = MarkdownHTMLRenderer.html(from: md, destinations: options)
+        #expect(inline == ["a.png", "b.png", "wiki.png", "badge.png", "c.png", "missing.png"])
+        #expect(blocks == ["a.png", "b.png"])
+        #expect(html.components(separatedBy: "class=\"inline-image\"").count == 6)
+        #expect(html.contains("<a href=\"#link\"><img src=\"big\" alt=\"B\"></a>"))
+        #expect(html.contains("<p>D missing</p>"))
+        let ordinary = MarkdownHTMLRenderer.html(from: md)
+        #expect(!ordinary.contains("inline-image"))
+    }
+
     @Test func damagedImagesDoNotHideReadableSource() {
         let md = "Text $a+b$"
         for (png, width, descent) in [(Data([1, 2, 3]), 100, 4),

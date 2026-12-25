@@ -40,13 +40,16 @@ public enum MarkdownHTMLRenderer {
     public struct Destinations {
         let link: (String) -> String?
         let image: (String) -> String?
+        let inlineImage: ((String) -> String?)?
         let figure: ((Figure) -> FigureImage?)?
 
         public init(link: @escaping (String) -> String? = { $0 },
                     image: @escaping (String) -> String? = { $0 },
+                    inlineImage: ((String) -> String?)? = nil,
                     figure: ((Figure) -> FigureImage?)? = nil) {
             self.link = link
             self.image = image
+            self.inlineImage = inlineImage
             self.figure = figure
         }
     }
@@ -124,6 +127,7 @@ public enum MarkdownHTMLRenderer {
         var directivesByID: [String: any MarkdownDirective] = [:]
         var destinations: Destinations = .init()
         var formattedTables = false
+        var imageParagraph = false
         var references = ReferenceLinks.empty
         static let empty = Env(registry: .empty, byID: [:])
 
@@ -162,7 +166,11 @@ public enum MarkdownHTMLRenderer {
 
         case .paragraph(let range, let inlines):
             if env.registry.referenceLinks, ReferenceLinks.isDefinitionBlock(ns.substring(with: range)) { return nil }
-            return "<p>\(renderInlines(inlines, ns: ns, env: env))</p>"
+            var paragraph = env
+            if env.destinations.inlineImage != nil {
+                paragraph.imageParagraph = imageOnly(inlines, in: ns)
+            }
+            return "<p>\(renderInlines(inlines, ns: ns, env: paragraph))</p>"
 
         case .blockquote(let range, _):
             return renderBlockquote(range: range, ns: ns, env: env)
@@ -450,11 +458,32 @@ public enum MarkdownHTMLRenderer {
         return "<img class=\"\(kind)\" width=\"\(image.width)\"\(style) alt=\"\(escape(alt))\" src=\"\(url)\">"
     }
 
+    private static func imageOnly(_ nodes: [InlineNode], in text: NSString) -> Bool {
+        var found = false
+        for node in nodes {
+            if case .text(let range) = node {
+                guard text.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                else { return false }
+                continue
+            }
+            guard !found else { return false }
+            switch node {
+            case .image, .imageEmbed: found = true
+            case .link(_, _, _, _, let label) where imageOnly(label, in: text): found = true
+            default: return false
+            }
+        }
+        return found
+    }
+
     private static func imageHTML(raw: String, alt: String, env: Env) -> String {
-        guard let value = env.destinations.image(raw) else {
+        let small = env.imageParagraph ? nil : env.destinations.inlineImage
+        let image = small ?? env.destinations.image
+        guard let value = image(raw) else {
             return escape(alt.isEmpty ? "[Image]" : alt)
         }
-        return "<img src=\"\(escape(value))\" alt=\"\(escape(alt))\">"
+        let style = small == nil ? "" : " class=\"inline-image\""
+        return "<img\(style) src=\"\(escape(value))\" alt=\"\(escape(alt))\">"
     }
 
     // MARK: - Autolinking
