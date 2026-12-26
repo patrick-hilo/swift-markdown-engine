@@ -89,12 +89,16 @@ public struct MarkdownTaskMarker: Equatable, Sendable {
     var selectedBlockExtent: MarkdownBlockExtent? { get }
     /// Pass nil for either state. Limit the result during menu validation.
     func selectedTaskMarkers(matching state: Bool?, firstOnly: Bool) -> [MarkdownTaskMarker]
+    /// Change all touched tasks in one native edit. Returns false if none
+    /// would change or if the text system declines the edit.
+    @discardableResult func setSelectedTasks(checked: Bool) -> Bool
 }
 
 extension NativeTextView: MarkdownBlockCommandAccess {
     private var commandContext: (NSRange, NSString, [Block])? {
-        guard !configuration.rawSourceMode, !hasMarkedText(), selectedRanges.count == 1,
-              let coordinator = delegate as? NativeTextViewCoordinator else { return nil }
+        if #available(macOS 15.0, *), isWritingToolsActive { return nil }
+        guard !editorWasDismantled, !configuration.rawSourceMode, !hasMarkedText(), selectedRanges.count == 1,
+              let coordinator = delegate as? NativeTextViewCoordinator, !coordinator.isWritingToolsActive else { return nil }
         let text = string
         return (selectedRange(), text as NSString, coordinator.parsedDocument(for: text).blocks)
     }
@@ -109,5 +113,32 @@ extension NativeTextView: MarkdownBlockCommandAccess {
     public func selectedTaskMarkers(matching state: Bool?, firstOnly: Bool) -> [MarkdownTaskMarker] {
         guard let (selection, text, blocks) = commandContext else { return [] }
         return MarkdownTaskMarker.selected(selection, in: text, blocks: blocks, matching: state, firstOnly: firstOnly)
+    }
+
+    /// Commit only the changed task states, preserving the user's selection,
+    /// every inline attribute and the text system's normal undo registration.
+    @discardableResult
+    public func setSelectedTasks(checked: Bool) -> Bool {
+        guard isEditable, pendingTaskUpdate == nil, let storage = textStorage,
+              let (selection, text, blocks) = commandContext else { return false }
+        let markers = MarkdownTaskMarker.selected(selection, in: text, blocks: blocks, matching: !checked, firstOnly: false)
+        guard let first = markers.first?.tick, let last = markers.last?.tick else { return false }
+        let range = NSRange(location: first.location, length: last.upperBound - first.location)
+        guard range.upperBound <= storage.length else { return false }
+        let replacement = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: range))
+        let tick = checked ? "x" : " "
+        replacement.beginEditing()
+        for marker in markers {
+            let at = marker.tick.location - range.location
+            replacement.mutableString.replaceCharacters(in: NSRange(location: at, length: 1), with: tick)
+        }
+        replacement.endEditing()
+        guard shouldChangeText(in: range, replacementString: replacement.string) else { return false }
+        storage.replaceCharacters(in: range, with: replacement)
+        if selectedRange() != selection { setSelectedRange(selection) }
+        pendingTaskUpdate = (range, selection, markers.count)
+        defer { pendingTaskUpdate = nil }
+        didChangeText()
+        return true
     }
 }

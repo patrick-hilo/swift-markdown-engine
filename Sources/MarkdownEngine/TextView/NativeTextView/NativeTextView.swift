@@ -19,6 +19,9 @@ import UniformTypeIdentifiers
 final class NativeTextView: NSTextView {
     // AppKit may still own this view after the SwiftUI editor has ended.
     var editorWasDismantled = false
+    /// One synchronous didChangeText from a verified task command. Never
+    /// infer this from replacement length or arbitrary pasted characters.
+    var pendingTaskUpdate: (range: NSRange, selection: NSRange, count: Int)?
 
     // MARK: Frame & overscroll state
     var baseContentHeight: CGFloat = 0

@@ -95,16 +95,7 @@ extension NativeTextView {
         let viewPoint = convert(event.locationInWindow, from: nil)
         let containerPoint = CGPoint(x: viewPoint.x - textContainerOrigin.x,
                                      y: viewPoint.y - textContainerOrigin.y)
-        // Bound the attribute scan to the hovered line's fragment — a full-
-        // document scan per mouse-move would be O(doc).
-        guard let tlm = textLayoutManager,
-              let tcs = tlm.textContentManager as? NSTextContentStorage,
-              let fragment = tlm.textLayoutFragment(for: containerPoint) else { return false }
-        let start = tcs.offset(from: tcs.documentRange.location, to: fragment.rangeInElement.location)
-        let end = tcs.offset(from: tcs.documentRange.location, to: fragment.rangeInElement.endLocation)
-        guard start != NSNotFound, end > start else { return false }
-        let lineRange = NSRange(location: start, length: end - start)
-        return taskCheckboxHit(at: containerPoint, in: lineRange) != nil
+        return taskCheckboxHit(at: containerPoint) != nil
     }
 
     /// True when a clickable `.link` attribute exists under the given point

@@ -50,6 +50,61 @@ struct EditorPublicationEventsTests {
         return (coordinator, tv, sink)
     }
 
+    @Test func aTaskCommandPublishesOnceAndRevealsEverySelectedMarkerUntilTheCaretLeaves() async throws {
+        let start = (0..<80).map { "- [ ] Task \($0) with **text**" }.joined(separator: "\n") + "\n\nAfter"
+        let (coordinator, view, sink) = makeEditor(start)
+        let selection = NSRange(location: 0, length: (start as NSString).range(of: "\n\nAfter").location)
+        view.setSelectedRange(selection)
+        let store = try #require(view.textStorage)
+        let offsets = [0, 40, 79].map { (start as NSString).range(of: "- [ ] Task \($0) ").location + 3 }
+        #expect(view.setSelectedTasks(checked: true))
+        #expect(view.selectedRange() == selection)
+        #expect(view.pendingTaskUpdate == nil)
+        #expect(coordinator.previousSelectedRange == selection)
+        #expect(!view.setSelectedTasks(checked: true))
+        #expect(sink.events == ["will"])
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        let done = start.replacingOccurrences(of: "[ ]", with: "[x]")
+        #expect(sink.text == done)
+        #expect(sink.events == ["will", "binding", "did"])
+        for index in offsets {
+            #expect(store.attribute(.taskCheckbox, at: index, effectiveRange: nil) == nil)
+        }
+        view.setSelectedRange(NSRange(location: store.length, length: 0))
+        for index in offsets {
+            #expect(store.attribute(.taskCheckbox, at: index, effectiveRange: nil) as? Bool == true)
+            #expect(store.attribute(.strikethroughStyle, at: index + 3, effectiveRange: nil) as? Int == NSUnderlineStyle.single.rawValue)
+        }
+        // A later same-length, multiline replacement must use the normal path.
+        let range = NSRange(location: 0, length: store.length)
+        let literal = String(repeating: "a", count: range.length)
+        view.insertText(literal, replacementRange: range)
+        #expect(view.string == literal)
+        #expect(view.pendingTaskUpdate == nil)
+        #expect(coordinator.previousSelectedRange?.length == 0)
+    }
+
+    @Test func aTaskCommandIsInertForReadOnlyAndTransientEditors() {
+        let start = "- [ ] Task"
+        for raw in [false, true] {
+            let (coordinator, view, sink) = makeEditor(start, rawSourceMode: raw)
+            view.setSelectedRange(NSRange(location: 8, length: 0))
+            view.isEditable = raw
+            #expect(!view.setSelectedTasks(checked: true))
+            view.isEditable = true
+            coordinator.isWritingToolsActive = true
+            #expect(!view.setSelectedTasks(checked: true))
+            coordinator.isWritingToolsActive = false
+            view.editorWasDismantled = true
+            #expect(!view.setSelectedTasks(checked: true))
+            #expect(view.string == start)
+            #expect(sink.events.isEmpty)
+            #expect(view.pendingTaskUpdate == nil)
+        }
+    }
+
     @Test func equivalentUnicodePublishesLiteralSource() async {
         for raw in [false, true] {
             for (old, new) in [("é", "e\u{301}"), ("a\u{301}\u{323}", "a\u{323}\u{301}")] {

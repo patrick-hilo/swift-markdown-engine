@@ -207,7 +207,15 @@ extension NativeTextViewCoordinator {
         let safeLocation = min(rawSelRange.location, fullLength)
         let safeSelRange = NSRange(location: safeLocation, length: 0)
         previousCaretLocation = safeSelRange.location
-        previousSelectedRange = safeSelRange
+        // A task command replaces only marker characters and restores the
+        // real selection before notifying us. Remember it so a following
+        // click hides the raw syntax on every previously selected line.
+        let taskUpdate = (tv as? NativeTextView)?.pendingTaskUpdate
+        (tv as? NativeTextView)?.pendingTaskUpdate = nil
+        let editingTasks = taskUpdate != nil && taskUpdate?.range == pendingEditedRange
+            && taskUpdate?.selection == rawSelRange && !wtActive && !isUndoRedo
+            && pendingEditCount == 1 && previousDisplayLength == fullLength
+        previousSelectedRange = editingTasks ? rawSelRange : safeSelRange
         PerfTrace.begin(docLength: fullLength)
 
         // Edit descriptor, hoisted above the wiki sync so both it and the
@@ -319,7 +327,8 @@ extension NativeTextViewCoordinator {
         pendingPreEditActiveTokenIndices = nil
 
         activeTokenIndices = PerfTrace.measure("activeTok") {
-            activeTokenIndices(parsed: parsed, selection: safeSelRange, in: fullText, suppressed: !tv.isEditable)
+            activeTokenIndices(parsed: parsed, selection: editingTasks ? rawSelRange : safeSelRange,
+                               in: fullText, suppressed: !tv.isEditable)
         }
         filterImageEmbedActiveTokens(parsed: parsed, text: fullText, selectionLocation: safeSelRange.location)
         updateAutocorrectSettings(
@@ -463,6 +472,15 @@ extension NativeTextViewCoordinator {
                 if configuration.editsTableCells, editedTableParagraphs.count == 1,
                    let table = editedTableParagraphs.first, NSIntersectionRange(table, editedRange) == editedRange {
                     bottomTextView.ensureLayout(forCharacterRange: NSRange(location: table.location, length: 1))
+                } else if editingTasks, let taskUpdate, taskUpdate.count >= 64,
+                          configuration.heightBehavior == .scrolls, !stagedStylingActive {
+                    // Same lines, same selection, only spaces and x changed.
+                    // Measure the edge items. TextKit lays out the visible
+                    // lines and estimates the remainder, including long wraps.
+                    for offset in [editedRange.location, editedRange.upperBound - 1] {
+                        let item = fullText.paragraphRange(for: NSRange(location: offset, length: 0))
+                        bottomTextView.ensureLayout(forCharacterRange: item)
+                    }
                 } else {
                     bottomTextView.ensureLayout(forCharacterRange: editedRange)
                 }

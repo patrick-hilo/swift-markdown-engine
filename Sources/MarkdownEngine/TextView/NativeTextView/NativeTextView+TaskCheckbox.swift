@@ -18,14 +18,21 @@ extension NativeTextView {
     /// The `[ ]` chars are collapsed to ~zero width, so their bounding rect sits
     /// at the content edge; reconstruct the DRAWN square from the shared
     /// `TaskCheckboxGeometry` (right-aligned to it). `baseFont`, not
-    /// NSTextView.font (see the draw site). `searchRange` bounds the scan —
-    /// the hovered line for cursor checks, nil (whole doc) for clicks.
-    func taskCheckboxHit(at containerPoint: CGPoint, in searchRange: NSRange? = nil) -> (range: NSRange, isChecked: Bool)? {
-        guard let textContainer = textContainer,
-              let bridge = layoutBridge,
-              let storage = textStorage, storage.length > 0 else { return nil }
+    /// NSTextView.font (see the draw site).
+    /// Hover and click inspect the same TextKit fragment. An ordinary
+    /// caret click must not measure every task in the document.
+    func taskCheckboxHit(at containerPoint: CGPoint) -> (range: NSRange, isChecked: Bool)? {
+        guard let textContainer, let bridge = layoutBridge,
+              let storage = textStorage, storage.length > 0,
+              let layout = textLayoutManager,
+              let content = layout.textContentManager as? NSTextContentStorage,
+              let fragment = layout.textLayoutFragment(for: containerPoint) else { return nil }
+        let origin = content.documentRange.location
+        let start = content.offset(from: origin, to: fragment.rangeInElement.location)
+        let end = content.offset(from: origin, to: fragment.rangeInElement.endLocation)
+        guard start >= 0, end > start, end <= storage.length else { return nil }
+        let scan = NSRange(location: start, length: end - start)
         let boxSize = TaskCheckboxGeometry.size(for: baseFont)
-        let scan = searchRange ?? NSRange(location: 0, length: storage.length)
         var hit: (range: NSRange, isChecked: Bool)?
         storage.enumerateAttribute(.taskCheckbox, in: scan, options: []) { value, attrRange, stop in
             guard let isChecked = value as? Bool else { return }
@@ -45,8 +52,8 @@ extension NativeTextView {
     }
 
     func toggleTaskCheckboxIfHit(event: NSEvent) -> Bool? {
-        guard let bridge = layoutBridge,
-              let storage = textStorage else { return nil }
+        guard isEditable, !editorWasDismantled, !configuration.rawSourceMode, !hasMarkedText(),
+              let bridge = layoutBridge, let storage = textStorage else { return nil }
         let localPoint = convert(event.locationInWindow, from: nil)
         let containerPoint = CGPoint(
             x: localPoint.x - textContainerOrigin.x,

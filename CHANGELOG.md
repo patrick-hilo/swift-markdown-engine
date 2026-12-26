@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Hit-test task boxes in the pointer’s text fragment for both hover and click. Avoid measuring every checkbox to place a caret. Leave read-only and source views untouched.
+
+- Apply a selection of task statuses in one native edit. Preserve the selected items, inline identifiers and undo history. Avoid a blocking layout of every offscreen line for bulk task edits in scrolling editors.
+
 - Expose the selected block boundaries, fenced code body and real task markers to host commands using the editor's existing parse. Include revealed markers and exclude code examples and metadata.
 
 - Keep footnote and reference context on ordinary prose edits with punctuation and Unicode letters. Revalidate ambiguous image boundaries and final positions in protected blocks. Reduce layout work while typing in opt-in scrolling documents with at least 32,000 UTF-16 units and 800 line breaks.
