@@ -26,14 +26,27 @@ enum FootnoteContext {
         }
     }
 
-    /// With plain word boundaries on both sides, a one-line edit cannot
-    /// create a fence, a comment delimiter, a tag or a link. Both variants
-    /// must start with a letter so trimming, lists and definitions can't
-    /// change how the line affects later lines. Anything else is rescanned.
-    static func canShiftAfterWordEdit(old: [unichar], new: [unichar], diff: BufferDiff) -> Bool {
-        func letter(_ c: unichar) -> Bool { (65...90).contains(c) || (97...122).contains(c) }
+    /// A one-line prose edit cannot change a fence, comment, tag or link
+    /// boundary. Both versions must start with a letter. Check the adjacent
+    /// units too: "!" and ":" have meaning next to "[" and "]" respectively.
+    /// The changed paragraph still goes through tokenization.
+    static func canShiftAfterWordEdit(old: [unichar], new: [unichar], diff: BufferDiff,
+                                     lastProtectedEnd: Int = .max) -> Bool {
+        func letter(_ c: unichar) -> Bool {
+            if c < 128 { return (65...90).contains(c) || (97...122).contains(c) }
+            guard let scalar = Unicode.Scalar(c) else { return false }
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter: return true
+            default: return false
+            }
+        }
         func newline(_ c: unichar) -> Bool { c == 10 || c == 13 }
-        func word(_ c: unichar) -> Bool { letter(c) || (48...57).contains(c) || c == 32 }
+        func word(_ c: unichar) -> Bool {
+            switch c {
+            case 32, 33, 44, 46, 48...57, 58, 59, 63: return true // space, ! , . digits : ; ?
+            default: return letter(c)
+            }
+        }
         let start = diff.changeStart
         guard start >= 0, start <= min(old.count, new.count) else { return false }
         var first = start
@@ -44,8 +57,17 @@ enum FootnoteContext {
         guard start == first || word(old[start - 1]) else { return false }
         func safe(_ bytes: [unichar], end: Int) -> Bool {
             guard first < bytes.count, letter(bytes[first]), end >= start,
-                  end < bytes.count, end - start <= 2048 else { return false }
-            if !newline(bytes[end]), !word(bytes[end]) { return false }
+                  end <= bytes.count, end - start <= 2048 else { return false }
+            if end == bytes.count {
+                // Inserting at the end of an open comment or block has to
+                // extend its range. A positional shift leaves that edge fixed.
+                guard lastProtectedEnd < old.count, start >= lastProtectedEnd else { return false }
+            } else {
+                // Inserting directly before an image would move its opening "!".
+                // The range shift keeps a start that equals the insertion point.
+                if bytes[end] == 33, end + 1 < bytes.count, bytes[end + 1] == 91 { return false }
+                if !newline(bytes[end]), !word(bytes[end]) { return false }
+            }
             return bytes[start..<end].allSatisfy(word)
         }
         return safe(old, end: diff.changeEndOld) && safe(new, end: diff.changeEndNew)

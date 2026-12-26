@@ -76,6 +76,9 @@ struct FootnoteContextTests {
         title: "title"
         ---
         Alpha bravo [^a] and [linked words](file.md) here.
+        Some text ![alt [^hidden]](target) and [^b].
+        Wörter! Eine Pause: kurz, aber gut.
+        Text before a period. Next to a reference [^later].
         [^a]: definition
 
         <div>
@@ -92,7 +95,7 @@ struct FootnoteContextTests {
         let ranges = FootnoteContext.protectedRanges(in: source as NSString)
         var covered = 0
         for offset in 0..<original.count {
-            for replacement in ["", "q", " new word "] {
+            for replacement in ["", "q", " new word ", ".", ": ", "!", "ä", "字"] {
                 let length = replacement.isEmpty ? 1 : 0
                 let affected = NSRange(location: offset, length: length)
                 let updated = (source as NSString).replacingCharacters(in: affected, with: replacement)
@@ -116,9 +119,62 @@ struct FootnoteContextTests {
         #expect(covered > 70)
     }
 
+    @Test func punctuationAndLettersKeepFootnoteAndReferenceContextInProse() {
+        let registry = ExtensionRegistry(extensions: [Footnote()], referenceLinks: true)
+        let prefix = "A [^n] and [text][url].\n\n[^n]: first\n\n[url]: #target\n\n"
+        for (start, end) in [("Nächster Satz", " is here.\n"), ("Résumé", "\n"), ("Üben", "\n"), ("Prüfung", "")] {
+            var text = prefix + start + end
+            let state = DocumentParseState()
+            _ = state.tokens(for: text, edit: nil, registry: registry)
+            var cursor = (prefix + start).utf16.count
+            for character in ". Was heißt das? Über Äpfel: würzig, süß; voilà! " {
+                let insertion = String(character)
+                let updated = (text as NSString).replacingCharacters(in: NSRange(location: cursor, length: 0), with: insertion)
+                let diff = BufferDiff(changeStart: cursor, changeEndOld: cursor,
+                                      changeEndNew: cursor + insertion.utf16.count, delta: insertion.utf16.count)
+                let last = state.currentFootnoteRanges.last.map(NSMaxRange) ?? 0
+                #expect(FootnoteContext.canShiftAfterWordEdit(old: Array(text.utf16), new: Array(updated.utf16),
+                                                             diff: diff, lastProtectedEnd: last))
+                let change = ParseEditDescriptor(editedRange: NSRange(location: cursor, length: diff.delta), delta: diff.delta)
+                let actual = state.tokens(for: updated, edit: change, registry: registry)
+                let fresh = DocumentParseState()
+                let expected = fresh.tokens(for: updated, edit: nil, registry: registry)
+                #expect(actual.map(\.kind) == expected.map(\.kind))
+                #expect(actual.map(\.range) == expected.map(\.range))
+                #expect(state.currentFootnoteRanges == fresh.currentFootnoteRanges)
+                #expect(state.currentReferences == fresh.currentReferences)
+                text = updated
+                cursor += insertion.utf16.count
+            }
+        }
+    }
+
+    @Test func editingTheEndOfAnUnclosedProtectedRegionStillRescans() {
+        let registry = ExtensionRegistry(extensions: [Footnote()], referenceLinks: true)
+        for marker in ["<!--", "<div>", "~~~", "$$", "---", "<!-- [^note]"] {
+            let text = marker + "\nHidden [^note]\nProse"
+            let updated = text + "."
+            let old = Array(text.utf16)
+            let ranges = FootnoteContext.protectedRanges(in: text as NSString)
+            let diff = BufferDiff(changeStart: old.count, changeEndOld: old.count,
+                                  changeEndNew: old.count + 1, delta: 1)
+            #expect(!FootnoteContext.canShiftAfterWordEdit(old: old, new: Array(updated.utf16), diff: diff,
+                                                          lastProtectedEnd: ranges.last.map(NSMaxRange) ?? 0))
+            let state = DocumentParseState()
+            _ = state.tokens(for: text, edit: nil, registry: registry)
+            _ = state.tokens(for: updated, edit: ParseEditDescriptor(
+                editedRange: NSRange(location: old.count, length: 1), delta: 1), registry: registry)
+            #expect(state.currentFootnoteRanges == FootnoteContext.protectedRanges(in: updated as NSString))
+        }
+    }
+
     @Test func ambiguousEditsNeverShiftFootnoteProtectionBlindly() {
         for (old, new) in [
             ("Text [a] (file)", "Text [a](file)"),
+            ("Text [name] url\n", "Text [name]: url\n"),
+            ("Text [image](x)\n", "Text ![image](x)\n"),
+            ("Text <!x-- end\n", "Text <!-- end\n"),
+            ("Text $.$\n", "Text $$\n"),
             ("Text [x^a]", "Text [^a]"),
             ("Text <!-x- comment", "Text <!-- comment"),
             ("Text --x>", "Text -->"),

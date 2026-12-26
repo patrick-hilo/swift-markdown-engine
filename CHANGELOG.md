@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Keep footnote and reference context on ordinary prose edits with punctuation and Unicode letters. Revalidate ambiguous image boundaries and final positions in protected blocks. Reduce layout work while typing in opt-in scrolling documents with at least 32,000 UTF-16 units and 800 line breaks.
+
 - Ignore delayed spell-check results once the editor has been dismantled. The detached text view can otherwise reparse a closed document during another open.
 
 - Open long documents faster. Skip inline scanning only when no built-in or registered delimiter can start a token. Reuse exact short UTF-16 blocks within a single parse when footnote exclusions allow it.

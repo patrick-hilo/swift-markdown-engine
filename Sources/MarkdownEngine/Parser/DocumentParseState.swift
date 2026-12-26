@@ -189,7 +189,8 @@ final class DocumentParseState {
             counts = LinkMarkerCounts(newChars)
         }
         let plainWordEdit = wasValid && diff.map {
-            FootnoteContext.canShiftAfterWordEdit(old: prevChars, new: newChars, diff: $0)
+            FootnoteContext.canShiftAfterWordEdit(old: prevChars, new: newChars, diff: $0,
+                                                   lastProtectedEnd: previousProtectedRanges.last.map(NSMaxRange) ?? 0)
         } == true
         if plainWordEdit, !registry.footnoteContextPrepared, let diff {
             registry.footnoteExcludedRanges = FootnoteContext.shifted(previousProtectedRanges, diff: diff)

@@ -11,8 +11,9 @@ extension NativeTextView: MarkdownViewportLayout {
     // thousands of code lines. A complete layout would keep those
     // fragments in the edit path after a single jump.
     static let viewportThreshold = 300_000
-    // A compact editor can also have thousands of fragments. Measuring
-    // every preceding fragment on a jump cost >60 ms after a local undo.
+    // A compact editor can also have thousands of fragments. Reusing an
+    // entire layout on every keystroke slowed ordinary prose above tables
+    // and references, even with fewer than 1,500 paragraphs.
     static let denseViewportThreshold = 32_000
     private static let layoutMargin = 8_000
 
@@ -20,7 +21,7 @@ extension NativeTextView: MarkdownViewportLayout {
         guard configuration.usesViewportLayoutForLargeDocuments,
               configuration.heightBehavior == .scrolls else { return false }
         return length >= Self.viewportThreshold ||
-            (length >= Self.denseViewportThreshold && state.containsParagraphBreaks(1_500))
+            (length >= Self.denseViewportThreshold && state.containsParagraphBreaks(800))
     }
 
     /// Keep a full sample for wrapped prose but avoid seeding TextKit with

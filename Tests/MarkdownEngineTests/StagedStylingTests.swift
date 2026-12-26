@@ -338,6 +338,30 @@ struct StagedStylingTests {
         #expect(!state.containsParagraphBreaks(1))
     }
 
+    @Test func typingAboveEightHundredLinesUsesViewportLayoutOnlyWhenTheHostOptsIn() async {
+        let (coordinator, view, scroll) = makeEditor()
+        let row = "A paragraph with the same reference [^note] in it. More words so 400 paragraphs exceed 32k.\n"
+        for (enabled, breaks, singleBlock, expected) in [
+            (true, 799, false, false), (true, 800, false, true),
+            (false, 800, false, false), (true, 800, true, false)
+        ] {
+            view.configuration.usesViewportLayoutForLargeDocuments = enabled
+            coordinator.configuration = view.configuration
+            // A single unbreakable paragraph must still finish in the first pass.
+            let text = (singleBlock ? String(repeating: row, count: breaks)
+                        : String(repeating: row + "\n", count: breaks / 2) + (breaks % 2 == 1 ? row : "")) + "Last line"
+            #expect(text.utf16.count >= NativeTextView.denseViewportThreshold)
+            coordinator.rebuildTextStorageAndStyle(view, from: text)
+            view.recalcOverscroll(for: scroll, debugTag: "open")
+            let context = "breaks=\(breaks) enabled=\(enabled) singleBlock=\(singleBlock)"
+            #expect(view.usesViewportLayout == expected, "\(context)")
+            await pump(coordinator)
+            #expect(!coordinator.stagedStylingActive)
+            #expect(view.usesViewportLayout == expected, "\(context)")
+            #expect(view.string == text)
+        }
+    }
+
     @Test func denseQuotationsUseViewportLayoutWithoutChangingShortOrSparseNotes() async {
         let (coordinator, view, scroll) = makeEditor()
         view.configuration.usesViewportLayoutForLargeDocuments = true
