@@ -466,7 +466,8 @@ public enum MarkdownHTMLRenderer {
             return "<a href=\"\(escape(href))\">\(label)</a>"
 
         case .image(_, let alt, let url, _):
-            return imageHTML(raw: ns.substring(with: url), alt: ns.substring(with: alt), env: env)
+            let address = ReferenceLinks.inlineDestination(ns.substring(with: url))
+            return imageHTML(raw: address, alt: ns.substring(with: alt), env: env)
 
         case .wikiLink(_, let name, _, _):
             return escape(ns.substring(with: name))

@@ -10,6 +10,16 @@
 import AppKit
 import Foundation
 
+extension MarkdownToken {
+    /// Source between '(' and ')', including any title or angle brackets.
+    var imageAddressRange: NSRange? {
+        guard kind == .imageLink, markerRanges.count == 4 else { return nil }
+        let start = markerRanges[2].upperBound, end = markerRanges[3].location
+        guard start < end else { return nil }
+        return NSRange(location: start, length: end - start)
+    }
+}
+
 extension MarkdownStyler {
 
     // MARK: Markdown Image Links ![alt](url)
@@ -28,21 +38,12 @@ extension MarkdownStyler {
             if MarkdownDetection.isInsideCodeBlock(range: token.range, codeTokens: ctx.codeTokens) { continue }
             if !Self.scopedSlice(tables, lo: token.range.location, hi: NSMaxRange(token.range)).isEmpty { continue }
 
-            // The URL lives between markerRanges[2] ('(') and markerRanges[3] (')').
-            guard token.markerRanges.count >= 4 else {
+            guard let urlRange = token.imageAddressRange else {
                 appendSecondaryMarkers(for: token, to: &attrs, theme: ctx.configuration.theme)
                 continue
             }
-            let openParen = token.markerRanges[2]
-            let closeParen = token.markerRanges[3]
-            let urlStart = NSMaxRange(openParen)
-            let urlLength = closeParen.location - urlStart
-            guard urlLength > 0 else {
-                appendSecondaryMarkers(for: token, to: &attrs, theme: ctx.configuration.theme)
-                continue
-            }
-            let urlRange = NSRange(location: urlStart, length: urlLength)
-            let url = ctx.nsText.substring(with: urlRange)
+            let urlText = ctx.nsText.substring(with: urlRange)
+            let url = ReferenceLinks.inlineDestination(urlText)
             let isActive = ctx.activeTokenIndices.contains(idx)
 
             if token.standaloneParagraphRange(in: ctx.nsText) == nil {
@@ -115,7 +116,6 @@ extension MarkdownStyler {
                     // The standalone helper hides the alt text + the four
                     // markers, but the URL between '(' and ')' is its own
                     // range and stays visible unless we collapse it too.
-                    let urlText = ctx.nsText.substring(with: urlRange)
                     attrs.append((urlRange, [
                         .foregroundColor: NSColor.clear,
                         .font: ctx.latexMarkerFont,
