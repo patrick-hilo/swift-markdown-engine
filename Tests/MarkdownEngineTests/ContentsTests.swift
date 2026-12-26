@@ -59,6 +59,27 @@ struct ContentsTests {
         #expect(h.coordinator.cachedParsedDocument?.classified.contents?.destinations.last == expected)
     }
 
+    @Test func adoptingAnIsolatedHeadingUpdatesLocalAndDistantContents() async throws {
+        let doc = "[TOC]\n\n# First\n\n## Second\n\n# Last\n"
+        let h = try Harness(doc)
+        defer { h.close() }
+        try enable(h)
+        let at = (doc as NSString).range(of: "## Second").location
+        for line in ["2026## Second", "## Second", "## 2026 Second", "## Second"] {
+            let before = (h.view.string as NSString).paragraphRange(for: NSRange(location: at, length: 0))
+            h.view.textStorage?.replaceCharacters(in: before, with: line + "\n")
+            h.view.setSelectedRange(NSRange(location: at + 3, length: 0))
+            let restored = doc.replacingOccurrences(of: "## Second", with: line)
+            try #require(h.coordinator.adoptRestoredParagraph(restored, in: h.view))
+            await withCheckedContinuation { wait in DispatchQueue.main.async { wait.resume() } }
+            let headings = line.hasPrefix("#") ? ["First", String(line.dropFirst(3)), "Last"] : ["First", "Last"]
+            #expect(layout(h)?.labels.map(\.title) == headings)
+            #expect(h.coordinator.cachedParsedDocument?.classified.contents?.destinations.last ==
+                    (restored as NSString).range(of: "# Last").location)
+            #expect(h.view.string == restored)
+        }
+    }
+
     @Test func exportUsesUniqueTargetsAndNoNestedAnchors() {
         let doc = "[toc]\n\n## **One** [link](https://example.org)\n\n## One link\n\n# <raw> & **Two**\n\n```\n[TOC]\n```"
         let html = MarkdownHTMLRenderer.html(from: doc, headingNavigation: true)

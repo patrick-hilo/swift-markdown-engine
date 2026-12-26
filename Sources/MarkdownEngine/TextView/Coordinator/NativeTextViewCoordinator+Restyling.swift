@@ -530,46 +530,22 @@ extension NativeTextViewCoordinator {
         guard prior.location == line.location, prior.length <= 4096,
               old.length - prior.length == new.length - line.length else { return false }
 
-        // Inline emphasis is scoped to the block we restyle below. Keep
-        // the block type, heading level and line ending identical.
-        func shape(_ line: String) -> (level: Int, ending: Character?, link: [UInt8])? {
-            var body = line[...]
-            let ending = body.last?.isNewline == true ? body.removeLast() : nil
-            let level = body.prefix { $0 == "#" }.count
-            if level > 0 {
-                guard level <= 6 else { return nil }
-                body = body.dropFirst(level)
-                guard body.first == " " else { return nil }
-                body = body.dropFirst()
-            }
-            guard body.first?.isLetter == true else { return nil }
-            // The edit may precede an inline link separated by whitespace.
-            // Verify its whole suffix literally so neither the label nor a
-            // destination change can take this path. Never admit definitions.
-            var link: [UInt8] = []
-            if let opener = body.firstIndex(of: "[") {
-                let tail = body[opener...]
-                guard body[..<opener].last == " ", !tail.hasPrefix("[^"),
-                      !tail.hasPrefix("[["), tail.last == ")",
-                      let close = tail.firstIndex(of: "]"),
-                      tail[close...].hasPrefix("](") else { return nil }
-                link = Array(tail.utf8)
-                body = body[..<opener]
-            }
-            guard body.allSatisfy({ $0.isLetter || $0.isNumber || " .,:;!?*_~".contains($0) }) else { return nil }
-            return (level, ending, link)
-        }
-        let replacement = new.substring(with: line)
-        let original = old.substring(with: prior)
-        guard let before = shape(original), let after = shape(replacement), before == after,
-              Self.sameUnits(old, at: 0, new, at: 0, length: line.location),
+        // Changing a heading into prose could join it to a neighbouring
+        // paragraph. Only allow the transition between blank lines or edges.
+        let start = line.location, end = NSMaxRange(line)
+        let isolated = (start == 0 || (start > 1 && new.character(at: start - 2) == 10 && new.character(at: start - 1) == 10))
+            && (end == new.length || new.character(at: end) == 10)
+        guard Self.sameUnits(old, at: 0, new, at: 0, length: line.location),
               Self.sameUnits(old, at: NSMaxRange(prior), new, at: NSMaxRange(line),
-                             length: new.length - NSMaxRange(line)) else { return false }
-        let kind: BlockKind = before.level == 0 ? .paragraph : .heading
+                             length: new.length - NSMaxRange(line)),
+              let kind = RestoredLine.kind(before: old.substring(with: prior),
+                                           after: new.substring(with: line), isolated: isolated) else { return false }
         parseGeneration &+= 1
         let parsed = parsedDocument(for: source)
         guard !parseState.frontMatterChanged, !parseState.footnoteContextChanged,
-              parsed.blocks.contains(where: { $0.range == line && $0.kind == kind }) else { return false }
+              parsed.blocks.contains(where: {
+                  $0.kind == kind && ($0.range == line || (kind == .list && NSIntersectionRange($0.range, line) == line))
+              }) else { return false }
 
         lastSyncedText = source
         lastComputedStorage = source

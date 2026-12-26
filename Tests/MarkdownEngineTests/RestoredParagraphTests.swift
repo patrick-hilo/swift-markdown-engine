@@ -6,7 +6,8 @@ import Testing
 @Suite("An already restored paragraph")
 @MainActor
 struct RestoredParagraphTests {
-    private func adopt(_ source: String, _ replacement: String, selection: Int, compareAttributes: Bool = false) -> Bool {
+    private func adopt(_ source: String, _ replacement: String, selection: Int, compareAttributes: Bool = false,
+                       replaceLineAt offset: Int? = nil) -> Bool {
         _ = NSApplication.shared
         let stack = HeightBehaviorStack(viewport: NSSize(width: 600, height: 400))
         let view = stack.textView
@@ -17,7 +18,14 @@ struct RestoredParagraphTests {
         view.delegate = coordinator
         coordinator.textView = view
         coordinator.rebuildTextStorageAndStyle(view, from: source)
-        view.string = replacement
+        if let offset {
+            let at = NSRange(location: offset, length: 0)
+            let old = (source as NSString).paragraphRange(for: at)
+            let new = (replacement as NSString).paragraphRange(for: at)
+            view.textStorage?.replaceCharacters(in: old, with: (replacement as NSString).substring(with: new))
+        } else {
+            view.string = replacement
+        }
         view.setSelectedRange(NSRange(location: selection, length: 0))
         guard coordinator.adoptRestoredParagraph(replacement, in: view) else { return false }
         #expect(coordinator.previousDisplayLength == replacement.utf16.count)
@@ -29,7 +37,7 @@ struct RestoredParagraphTests {
             coordinator.rebuildTextStorageAndStyle(view, from: replacement)
             #expect(view.selectedRange() == NSRange(location: selection, length: 0))
             for key: NSAttributedString.Key in [.font, .foregroundColor, .backgroundColor, .kern,
-                                                .strikethroughStyle, .underlineStyle, .baselineOffset] {
+                                                .strikethroughStyle, .underlineStyle, .baselineOffset, .paragraphStyle, .link] {
                 for index in 0..<storage.length {
                     let actual = local.attribute(key, at: index, effectiveRange: nil) as? NSObject
                     let expected = storage.attribute(key, at: index, effectiveRange: nil) as? NSObject
@@ -133,6 +141,74 @@ struct RestoredParagraphTests {
         }
         #expect(!adopt("A [Café](url)\n", "A [Cafe\u{301}](url)\n", selection: 1))
         #expect(!adopt("A [^n]\n", "AA [^n]\n", selection: 1))
+    }
+
+    @Test func restoresLeadingNumbersAndKeepsUnchangedInlineSyntax() {
+        for start in ["", "# ", "## "] {
+            for suffix in ["", " [link](https://example.invalid), then `code`.", " `code` and **bold**"] {
+                let source = start + "Section **one**" + suffix + "\n"
+                for prefix in ["2026", "Ä", "١٢"] {
+                    let replacement = start + prefix + "Section **one**" + suffix + "\n"
+                    let p = start.utf16.count
+                    #expect(adopt(source, replacement, selection: p + prefix.utf16.count, compareAttributes: true))
+                    #expect(adopt(replacement, source, selection: p, compareAttributes: true))
+                }
+            }
+        }
+    }
+
+    @Test func restoresLiteralTextBeforeATXMarkersWithoutChangingTheirSpelling() {
+        for prefix in ["X", "2026", "Hintergrund "] {
+            for level in 1...6 {
+                let original = String(repeating: "#", count: level) + " Section\n"
+                #expect(adopt(original, prefix + original, selection: prefix.utf16.count, compareAttributes: true))
+                #expect(adopt(prefix + original, original, selection: 0, compareAttributes: true))
+            }
+        }
+    }
+
+    @Test func restoresAnItemWithTheSameBulletAndTaskMarker() {
+        for start in ["- ", "* ", "+ ", "- [ ] ", "- [x] "] {
+            let original = start + "Item\n"
+            let edited = start + "2026 Item\n"
+            #expect(adopt(original, edited, selection: start.utf16.count + 5, compareAttributes: true))
+            #expect(adopt(edited, original, selection: start.utf16.count, compareAttributes: true))
+        }
+    }
+
+    @Test func leavesNewBoundariesAndChangedLinksToTheFullRebuild() {
+        for (one, two) in [
+            ("Item", "1. Item"), ("1) A", "1) B"), ("- [ ] A", "- [x] A"),
+            ("+ old", "* old"), ("- A", "- [ ] A"), ("- [x] task", "task"),
+            ("A [link](url), extra", "A [link](new), extra"),
+            ("A [link](url), extra", "A [new](url), extra"),
+            ("A `value`", "A `new`"), ("A [^n]", "AX [^n]"),
+            ("# A", "abc## A"), ("## Old", "abc## New"), ("## A", "##A"),
+            ("1 | A\n--|--", "2 | A\n--|--"), ("1. X", "2. X")
+        ] {
+            #expect(!adopt(one + "\n", two + "\n", selection: 1))
+            #expect(!adopt(two + "\n", one + "\n", selection: 1))
+        }
+    }
+
+    @Test func keepsMixedListsAndNeighbouringBlocksIntact() {
+        for (prefix, one, two, suffix) in [
+            ("- [x] Done\n", "- [ ] Item", "- [ ] 2026 Item", "\n- item\n1. A\n2. B\n"),
+            ("1. First\n", "* Item", "* 7 Item", "\n+ Last\n"),
+            ("**Lead**\n\n", "## Example", "7## Example", "\n\nA [link](https://example.invalid)\n"),
+            ("Before\n\n", "## Title", "## 2026 Title", "\n\n## Next\n\nLast\n"),
+            ("Header\n\n", "A [site](a), text", "An [site](a), text", "\n\nFinal\n")
+        ] {
+            let loc = prefix.utf16.count
+            let a = prefix + one + suffix, b = prefix + two + suffix
+            #expect(adopt(a, b, selection: loc + 2, compareAttributes: true, replaceLineAt: loc))
+            #expect(adopt(b, a, selection: loc + 2, compareAttributes: true, replaceLineAt: loc))
+        }
+        for (before, after) in [("", "Next\n"), ("Before\n", ""), ("Last\n", "Next\n")] {
+            let a = before + "## Title\n" + after, b = before + "2026## Title\n" + after
+            #expect(!adopt(a, b, selection: before.utf16.count + 3))
+            #expect(!adopt(b, a, selection: before.utf16.count + 3))
+        }
     }
 
     @Test func fallsBackForStructuralOrDistantChanges() {
