@@ -70,6 +70,45 @@ extension NativeTextView: MarkdownViewportLayout {
         return selection
     }
 
+    /// Use the same layout budget as one jump. In a long document a
+    /// short list followed by prose can otherwise make TextKit extrapolate
+    /// the list's line height per character over most of the scroll track.
+    func prepareHeightSamples(length: Int, blocks: [Block]) {
+        guard length >= Self.viewportThreshold, blocks.count >= 32, let storage = textStorage else {
+            prepareViewport(around: length / 2)
+            return
+        }
+        // Sample at most 256 block intervals. Look for large changes in
+        // text length across the same number of blocks on either side.
+        let step = (blocks.count + 255) / 256
+        var changes: [(ratio: Int, index: Int)] = []
+        for i in stride(from: step, to: blocks.count - step, by: step) {
+            let at = blocks[i].range.location
+            let before = at - blocks[i - step].range.location
+            let after = blocks[i + step].range.location - at
+            guard min(before, after) > 0 else { continue }
+            let ratio = max(before, after) / min(before, after)
+            if ratio >= 4 { changes.append((ratio, i)) }
+        }
+        guard !changes.isEmpty else {
+            prepareViewport(around: length / 2)
+            return
+        }
+        var offsets = Set([length / 2])
+        for change in changes.sorted(by: { $0.ratio > $1.ratio }).prefix(4) {
+            offsets.insert(blocks[change.index - step].range.location)
+            offsets.insert(blocks[change.index + step].range.location)
+        }
+        let text = storage.string as NSString
+        let margin = Self.layoutMargin / offsets.count
+        let paragraphs = 128 / offsets.count
+        for offset in offsets.sorted() where offset >= 0 && offset < text.length {
+            let sample = Self.layoutSample(in: text, around: offset, margin: margin, paragraphs: paragraphs)
+            ensureLayout(forCharacterRange: sample)
+            layOutFragments(from: sample.location, to: NSMaxRange(sample))
+        }
+    }
+
     func prepareViewport(around offset: Int) {
         guard let layout = textLayoutManager, let storage = textStorage else { return }
         if let range = layout.textViewportLayoutController.viewportRange {

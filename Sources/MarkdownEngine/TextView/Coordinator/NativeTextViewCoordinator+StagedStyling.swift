@@ -274,7 +274,7 @@ extension NativeTextViewCoordinator {
             native.restyleTableParagraphsForWidthChange()
         }
         if native.usesViewportLayout, let length = native.textStorage?.length {
-            native.prepareViewport(around: length / 2)
+            native.prepareHeightSamples(length: length, blocks: parseState.currentBlocks)
         }
         if native.usesViewportLayout, let height = native.viewportEndHeight() {
             native.estimatedContentHeightFloor = height

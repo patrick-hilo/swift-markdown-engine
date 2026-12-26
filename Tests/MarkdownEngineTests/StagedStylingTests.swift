@@ -176,6 +176,30 @@ struct StagedStylingTests {
         #expect(view.string == text)
     }
 
+    @Test func mixedParagraphsHaveAUsableHeightBeforeTheFirstScroll() async throws {
+        let short = String(repeating: "Short.\n\n", count: 6_200)
+        let sentence = String(repeating: "An ordinary paragraph with words that wrap across several lines. ", count: 4)
+        let prose = String(repeating: sentence + "\n\n", count: 2_100)
+        let half = String(prose.prefix(prose.count / 2))
+        for text in [short + prose, prose + short, half + short + half] {
+            let (coordinator, view, scroll) = makeEditor()
+            view.configuration.usesViewportLayoutForLargeDocuments = true
+            coordinator.configuration = view.configuration
+            coordinator.rebuildTextStorageAndStyle(view, from: text, startAtTop: true)
+            view.recalcOverscroll(for: scroll, debugTag: "open")
+            await pump(coordinator)
+            try #require(!coordinator.stagedStylingActive && view.usesViewportLayout)
+            let estimate = view.baseContentHeight
+            #expect(view.selectedRange() == NSRange(location: 0, length: 0))
+            #expect(scroll.contentView.bounds.minY < 1)
+            // Measure the full document only as a test oracle. A height
+            // that is off by a factor of two loses half the scroll track.
+            let exact = view.measuredBaseContentHeight(minimumHeight: 1, forceFullLayout: true)
+            #expect(estimate >= exact / 2 && estimate <= exact * 2)
+            #expect(view.string == text)
+        }
+    }
+
     @Test func scrollingToTheLowerStopKeepsTheWritingMarginWhenTheEstimateGrows() async throws {
         let (coordinator, view, scroll) = makeEditor()
         view.configuration.usesViewportLayoutForLargeDocuments = true
