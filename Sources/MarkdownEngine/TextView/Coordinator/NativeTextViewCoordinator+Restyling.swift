@@ -522,13 +522,15 @@ extension NativeTextViewCoordinator {
               Self.sameSource(lastSyncedText, lastComputedStorage),
               let display = RestoredDisplay(before: lastSyncedText, after: source,
                                             visible: view.string, links: wikiLinkMetadata),
-              display.matchesTargets(in: view.textStorage) else { return false }
+              let adjacent = display.additionalRestoration(in: view.textStorage) else { return false }
         let selection = view.selectedRange()
         guard selection.location != NSNotFound, NSMaxRange(selection) <= display.current.length else { return false }
         // A click on a rendered link can make AppKit defer its selection
         // styling. Rebuild if a distant edit also has to settle that move.
-        if case .paragraph = display.change {
+        switch display.change {
+        case .paragraph, .formatted:
             guard selection.length == 0, selection == previousSelectedRange else { return false }
+        case .tasks: break
         }
         parseGeneration &+= 1
         let parsed = parsedDocument(for: display.current as String)
@@ -539,6 +541,17 @@ extension NativeTextViewCoordinator {
                   parsed.blocks[index].kind == .paragraph, parsed.blocks[index].range == line else { return false }
             finishRestoration(source, display: display.current, in: view, selection: selection, parsed: parsed,
                               restored: [line], layout: line)
+        case .formatted(let lines):
+            guard let first = lines.first, let last = lines.last,
+                  (first.location...last.upperBound).contains(selection.location) else { return false }
+            for line in lines + adjacent {
+                guard let index = Block.containing(line.location, in: parsed.blocks),
+                      parsed.blocks[index].kind == .paragraph, parsed.blocks[index].range == line else { return false }
+            }
+            let span = NSUnionRange(first, adjacent.last ?? last)
+            wikiLinkMetadata = display.links
+            finishRestoration(source, display: display.current, in: view, selection: selection, parsed: parsed,
+                              restored: [span], layout: span)
         case .tasks(let ticks):
             let tasks = RestoredTasks(ticks: ticks, display: display.current)
             guard let restored = tasks.affectedRanges(in: parsed.blocks),

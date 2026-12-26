@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Reuse the layout of untouched paragraphs after undoing inline formatting. Check both raw and visible text, preserve each wiki target and rebuild on ambiguous identifiers, changes in list structure or oversized selections.
+
 - Restore a single edited paragraph even when the caret stayed in a different part of the document. Check the surrounding text, the live link attributes and the settled selection before reusing layout. Include compact documents with at least 800 line breaks in viewport layout from the first staged pass.
 
 - Skip automatic URL detection for paragraphs whose markers all belong to code or explicit links. Keep the surrounding paragraph and the requested styling scope for real addresses.

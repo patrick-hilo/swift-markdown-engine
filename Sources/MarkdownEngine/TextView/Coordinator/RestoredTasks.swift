@@ -7,13 +7,14 @@ struct RestoredDisplay {
     enum Change {
         case tasks([Int])
         case paragraph(NSRange)
+        case formatted([NSRange])
     }
 
     let current: NSString
     let change: Change
-    private let links: Metadata
+    let links: Metadata
 
-    private typealias Metadata = [WikiLinkService.RangeKey: WikiLinkService.LinkMetadata]
+    typealias Metadata = [WikiLinkService.RangeKey: WikiLinkService.LinkMetadata]
 
     private static func sameLinks(_ a: Metadata, _ b: Metadata) -> Bool {
         guard a.count == b.count else { return false }
@@ -35,35 +36,113 @@ struct RestoredDisplay {
         // repeated throughout the document with different hidden targets.
         let prior = WikiLinkService.makeDisplayState(from: before)
         let next = WikiLinkService.makeDisplayState(from: after)
-        guard Self.sameLinks(links, prior.metadata), Self.sameLinks(links, next.metadata),
-              NativeTextViewCoordinator.sameSource(next.display, visible),
-              let change = Self.difference(prior.display as NSString, next.display as NSString) else { return nil }
-        self.current = next.display as NSString
-        self.change = change
-        self.links = links
+        guard Self.sameLinks(links, prior.metadata),
+              NativeTextViewCoordinator.sameSource(next.display, visible) else { return nil }
+        let old = prior.display as NSString, new = next.display as NSString
+        if Self.sameLinks(links, next.metadata), let change = Self.difference(old, new) {
+            self.change = change
+        } else {
+            guard new.length - old.length == after.utf16.count - before.utf16.count,
+                  let wrapped = Wrapping(old, new),
+                  let stored = Wrapping(before as NSString, after as NSString),
+                  wrapped.marker == stored.marker, wrapped.lines.count == stored.lines.count else { return nil }
+            self.change = .formatted(wrapped.lines)
+        }
+        self.current = new
+        self.links = next.metadata
     }
 
-    /// TextKit can restore a different attributed run for the same display
-    /// name. A subsequent edit prefers that run over the cached identifier.
-    /// Check the entire name (including image links) before trusting it.
-    func matchesTargets(in storage: NSTextStorage?) -> Bool {
-        guard !links.isEmpty else { return true }
-        guard let storage, storage.length == current.length else { return false }
+    /// A new selection can restyle the restored span before the app has
+    /// published its source. That removes IDs at the shifted positions.
+    /// Only reconstruct absent IDs for a proven wrap. Never accept a
+    /// conflicting or partial run, an unknown label or a distant change.
+    func additionalRestoration(in storage: NSTextStorage?) -> [NSRange]? {
+        guard !links.isEmpty else { return [] }
+        guard let storage, storage.length == current.length else { return nil }
+        var adjacent: NSRange?
         for (key, expected) in links {
-            // sameLinks already proved these ranges against the parsed text.
+            // Each range comes from the parsed replacement text.
             let marker = current.character(at: key.location) == 0x21 ? 3 : 2
             let name = NSRange(location: key.location + marker, length: key.length - marker - 2)
-            guard name.length > 0 else { return false }
+            guard name.length > 0 else { return nil }
             var run = NSRange()
             let target = storage.attribute(.wikiLinkID, at: name.location, longestEffectiveRange: &run, in: name)
-            guard run == name else { return false }
+            guard run == name else { return nil }
             switch (expected.id, target) {
             case (nil, nil): break
             case let (.some(id), live as String) where id.utf8.elementsEqual(live.utf8): break
-            default: return false
+            case (.some, nil):
+                guard case .formatted(let lines) = change,
+                      let first = lines.first, let last = lines.last else { return nil }
+                if name.location >= first.location, name.upperBound <= last.upperBound { continue }
+                let line = current.paragraphRange(for: name)
+                guard line.location == last.upperBound + 1, line.length <= 4096,
+                      current.character(at: last.upperBound) == 10 else { return nil }
+                adjacent = line
+            default: return nil
             }
         }
-        return true
+        return adjacent.map { [$0] } ?? []
+    }
+
+    /// A format command can change the positions of every following link.
+    /// Prove the same wrapping in storage (including opaque identifiers) and
+    /// on screen. Checking visible labels alone would accept a swapped ID.
+    private struct Wrapping {
+        let marker: String
+        let lines: [NSRange]
+
+        init?(_ old: NSString, _ new: NSString) {
+            let adds = old.length < new.length
+            let plain = adds ? old : new, rich = adds ? new : old
+            let extra = rich.length - plain.length
+            guard (2...4096).contains(extra) else { return nil }
+            let start = plain.commonPrefix(with: rich as String, options: .literal).utf16.count
+            guard start < plain.length, start == 0 || (start > 1 &&
+                  plain.character(at: start - 1) == 10 && plain.character(at: start - 2) == 10),
+                  NativeTextViewCoordinator.sameUnits(plain, at: 0, rich, at: 0, length: start) else { return nil }
+            let sample = rich.substring(with: NSRange(location: start, length: min(6, rich.length - start)))
+            let choices = [("**", "**"), ("*", "*"), ("~~", "~~"), ("==", "=="),
+                           ("<u>", "</u>"), ("<mark>", "</mark>"), ("<sub>", "</sub>"), ("<sup>", "</sup>")]
+            guard let (open, close) = choices.first(where: { sample.hasPrefix($0.0) }) else { return nil }
+            let width = open.utf16.count + close.utf16.count
+            let count = extra / width
+            guard width * count == extra, (1...96).contains(count) else { return nil }
+
+            var a = start, b = start, result: [NSRange] = []
+            for item in 0..<count {
+                guard a < plain.length, b < rich.length else { return nil }
+                let line = plain.paragraphRange(for: NSRange(location: a, length: 0))
+                let wrapped = rich.paragraphRange(for: NSRange(location: b, length: 0))
+                guard line.location == a, wrapped.location == b, wrapped.upperBound - start <= 8192,
+                      line.length > 0, line.length + width == wrapped.length else { return nil }
+                let newline = plain.character(at: line.upperBound - 1) == 10
+                let content = plain.substring(with: NSRange(location: a, length: line.length - (newline ? 1 : 0)))
+                // An ordered list can start with a digit. Wrapping it in
+                // emphasis changes the block type, so the new parse alone
+                // cannot prove that the previous layout was ordinary prose.
+                guard let first = content.unicodeScalars.first, CharacterSet.alphanumerics.contains(first),
+                      !CharacterSet.decimalDigits.contains(first) ||
+                        BlockParser.computeBlocks(content).first?.kind == .paragraph,
+                      !content.contains(where: { "\r\n\u{2028}\u{2029}\u{60}\\<>".contains($0) }),
+                      (open + content + close + (newline ? "\n" : "")).utf8
+                        .elementsEqual(rich.substring(with: wrapped).utf8) else { return nil }
+                result.append(adds ? wrapped : line)
+                a = line.upperBound
+                b = wrapped.upperBound
+                if item + 1 < count {
+                    guard newline, a < plain.length, b < rich.length,
+                          plain.character(at: a) == 10, rich.character(at: b) == 10 else { return nil }
+                    a += 1
+                    b += 1
+                }
+            }
+            guard a == plain.length || plain.character(at: a) == 10,
+                  plain.length - a == rich.length - b,
+                  NativeTextViewCoordinator.sameUnits(plain, at: a, rich, at: b, length: plain.length - a) else { return nil }
+            marker = open
+            lines = result
+        }
     }
 
     private static func isTick(_ value: UInt16) -> Bool { value == 88 || value == 120 }
