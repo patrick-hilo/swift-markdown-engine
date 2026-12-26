@@ -14,7 +14,10 @@ extension NativeTextView: MarkdownViewportLayout {
     // A compact editor can also have thousands of fragments. Reusing an
     // entire layout on every keystroke slowed ordinary prose above tables
     // and references, even with fewer than 1,500 paragraphs.
-    static let denseViewportThreshold = 32_000
+    // Include dense notes in the first staged band. A height-only
+    // change in the review pane otherwise re-lays out all 2,000 lines.
+    // Single-pass documents still never enter viewport layout.
+    static let denseViewportThreshold = 24_000
     private static let layoutMargin = 8_000
 
     func wantsViewportLayout(length: Int, state: DocumentParseState) -> Bool {

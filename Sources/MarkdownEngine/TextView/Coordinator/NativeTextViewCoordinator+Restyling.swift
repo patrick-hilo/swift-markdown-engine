@@ -513,24 +513,39 @@ extension NativeTextViewCoordinator {
         return paragraphs
     }
 
-    /// Use the original single-line rule first. For a group of checkboxes
-    /// the text system has restored the display, including native undo state.
+    /// Try the line at the caret first. A group of tasks or a single
+    /// replacement elsewhere may also have been restored by AppKit.
     func adoptRestoredSource(_ source: String, in view: NativeTextView) -> Bool {
         if adoptRestoredParagraph(source, in: view) { return true }
         guard !configuration.rawSourceMode, !isWritingToolsActive, !stagedStylingActive,
               view.commandCoordinator === self, view.isEditable, !view.hasMarkedText(),
               Self.sameSource(lastSyncedText, lastComputedStorage),
-              let delta = RestoredTasks(before: lastSyncedText, after: source,
-                                        visible: view.string, links: wikiLinkMetadata) else { return false }
+              let display = RestoredDisplay(before: lastSyncedText, after: source,
+                                            visible: view.string, links: wikiLinkMetadata),
+              display.matchesTargets(in: view.textStorage) else { return false }
         let selection = view.selectedRange()
-        guard selection.location != NSNotFound, NSMaxRange(selection) <= delta.display.length else { return false }
+        guard selection.location != NSNotFound, NSMaxRange(selection) <= display.current.length else { return false }
+        // A click on a rendered link can make AppKit defer its selection
+        // styling. Rebuild if a distant edit also has to settle that move.
+        if case .paragraph = display.change {
+            guard selection.length == 0, selection == previousSelectedRange else { return false }
+        }
         parseGeneration &+= 1
-        let parsed = parsedDocument(for: delta.display as String)
-        guard !parseState.frontMatterChanged, !parseState.footnoteContextChanged,
-              let restored = delta.affectedRanges(in: parsed.blocks),
-              let first = restored.first, let last = restored.last else { return false }
-        finishRestoration(source, display: delta.display, in: view, selection: selection, parsed: parsed,
-                          restored: restored, layout: NSUnionRange(first, last), taskCount: delta.ticks.count)
+        let parsed = parsedDocument(for: display.current as String)
+        guard !parseState.frontMatterChanged, !parseState.footnoteContextChanged else { return false }
+        switch display.change {
+        case .paragraph(let line):
+            guard let index = Block.containing(line.location, in: parsed.blocks),
+                  parsed.blocks[index].kind == .paragraph, parsed.blocks[index].range == line else { return false }
+            finishRestoration(source, display: display.current, in: view, selection: selection, parsed: parsed,
+                              restored: [line], layout: line)
+        case .tasks(let ticks):
+            let tasks = RestoredTasks(ticks: ticks, display: display.current)
+            guard let restored = tasks.affectedRanges(in: parsed.blocks),
+                  let first = restored.first, let last = restored.last else { return false }
+            finishRestoration(source, display: display.current, in: view, selection: selection, parsed: parsed,
+                              restored: restored, layout: NSUnionRange(first, last), taskCount: ticks.count)
+        }
         return true
     }
 

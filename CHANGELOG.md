@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Restore a single edited paragraph even when the caret stayed in a different part of the document. Check the surrounding text, the live link attributes and the settled selection before reusing layout. Include compact documents with at least 800 line breaks in viewport layout from the first staged pass.
+
 - Skip automatic URL detection for paragraphs whose markers all belong to code or explicit links. Keep the surrounding paragraph and the requested styling scope for real addresses.
 
 - Let an editor host handle bitmap-only PNG or TIFF pastes asynchronously. Preserve the existing handlers for text, rich content, files and private Markdown. Check clipboard types without requesting a bitmap while validating the menu.

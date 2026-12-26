@@ -401,6 +401,36 @@ struct StagedStylingTests {
         }
     }
 
+    @Test func aCompactStagedDocumentKeepsViewportLayoutDuringHeightOnlyResizes() async throws {
+        let (coordinator, view, scroll) = makeEditor()
+        view.configuration.usesViewportLayoutForLargeDocuments = true
+        coordinator.configuration = view.configuration
+        let text = "# Plan\n\n" + (1...1_000).map { "Section \($0) [[Name]] 📎" }
+            .joined(separator: "\n\n") + "\n\nOld value.\n"
+        #expect((24_001..<32_000).contains(text.utf16.count))
+        coordinator.rebuildTextStorageAndStyle(view, from: text, startAtTop: true)
+        view.recalcOverscroll(for: scroll, debugTag: "open")
+        try #require(coordinator.stagedStylingActive)
+        await pump(coordinator)
+        #expect(view.usesViewportLayout)
+        let caret = view.selectedRange()
+        for height: CGFloat in [632, 668, 632] {
+            scroll.setFrameSize(NSSize(width: scroll.frame.width, height: height))
+            view.recalcOverscroll(for: scroll)
+            #expect(view.usesViewportLayout)
+            #expect(view.selectedRange() == caret)
+            #expect(view.string == text)
+            #expect(view.frame.height > height)
+            #expect(!view.pendingFullLayoutMeasure)
+        }
+
+        // The break count alone must not change single-pass documents.
+        let small = String(repeating: "A short line.\n\n", count: 1_000)
+        coordinator.rebuildTextStorageAndStyle(view, from: small)
+        #expect(!coordinator.stagedStylingActive)
+        #expect(!view.usesViewportLayout)
+    }
+
     @Test func denseQuotationsUseViewportLayoutWithoutChangingShortOrSparseNotes() async {
         let (coordinator, view, scroll) = makeEditor()
         view.configuration.usesViewportLayoutForLargeDocuments = true
