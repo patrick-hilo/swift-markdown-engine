@@ -20,6 +20,10 @@ extension NativeTextView {
     }
 
     private func applySpellingPolicy(_ value: Int, range charRange: NSRange) {
+        // AppKit can deliver pending spell results to a closed editor after
+        // releasing the delegate. Its fallback would reparse the old document
+        // on the main thread while the new document is being opened.
+        guard !editorWasDismantled else { return }
         let coordinator = delegate as? NativeTextViewCoordinator
         if value != 0 {
             if self.string.contains("`") {

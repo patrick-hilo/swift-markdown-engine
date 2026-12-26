@@ -49,6 +49,38 @@ struct EditorReleaseTests {
         #expect(calls == 0)
     }
 
+    @Test("Late spell checks leave a dismantled editor alone without disabling live spell checks",
+          arguments: [false, true])
+    func discardLateSpellingResults(pendingRestore: Bool) {
+        let coordinator = makeCoordinator()
+        let view = NativeTextView(frame: .zero)
+        view.string = "One \u{60}code\u{60} word"
+        view.delegate = coordinator
+        coordinator.textView = view
+        let scroll = NSScrollView()
+        scroll.documentView = view
+        let code = NSRange(location: 5, length: 4)
+        let spelling = view.isContinuousSpellCheckingEnabled
+        let grammar = view.isGrammarCheckingEnabled
+        // A live view does not have to be on screen to process a spell result.
+        coordinator.cachedParsedDocument = nil
+        view.setSpellingState(1, range: code)
+        #expect(coordinator.cachedParsedDocument?.codeTokens.count == 1)
+        if pendingRestore {
+            coordinator.documentId = "note"
+            coordinator.armScrollRestore(for: "note")
+        }
+        NativeTextViewWrapper.dismantleNSView(scroll, coordinator: coordinator)
+        coordinator.cachedParsedDocument = nil
+        view.setSpellingState(1, range: code)
+        #expect(coordinator.cachedParsedDocument == nil)
+        view.delegate = nil
+        view.setSpellingState(1, range: code)
+        #expect(view.isContinuousSpellCheckingEnabled == spelling)
+        #expect(view.isGrammarCheckingEnabled == grammar)
+        #expect(view.string == "One \u{60}code\u{60} word")
+    }
+
     private func makeCoordinator() -> NativeTextViewCoordinator {
         NativeTextViewCoordinator(text: .constant(""), fontName: "SF Pro", fontSize: 16,
                                   isWikiLinkActive: .constant(false), onLinkClick: nil,

@@ -233,7 +233,7 @@ final class DocumentParseState {
                 newChars: newChars, blocks: resolvedBlocks, ns: ns, diff: diff, registry: registry
             )?.tokens
         }
-        let resolvedTokens = newTokens ?? MarkdownTokenizer.fullTokens(blocks: resolvedBlocks, ns: ns, registry: registry)
+        let resolvedTokens = newTokens ?? MarkdownTokenizer.fullTokens(blocks: resolvedBlocks, ns: ns, registry: registry, chars: newChars)
         // The same proof excludes definition lines (which start with
         // '['). Labels and destinations contain no absolute offsets.
         let definitions: ReferenceLinks

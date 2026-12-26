@@ -888,7 +888,10 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
     public static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
         coordinator.removeViewportObservers()
         coordinator.cancelStagedStyling()
-        if let textView = coordinator.textView { coordinator.onEditorDetached?(textView) }
+        if let textView = coordinator.textView {
+            (textView as? NativeTextView)?.editorWasDismantled = true
+            coordinator.onEditorDetached?(textView)
+        }
         // A restore still pending means the reader was never put back where they
         // were — recording the current offset would overwrite the good one with
         // the mid-load position.

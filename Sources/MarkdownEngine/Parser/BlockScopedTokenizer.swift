@@ -63,12 +63,12 @@ extension MarkdownTokenizer {
                 registry.footnoteContextChanged = FootnoteContext.protectionChanged(
                     old: previousProtectedRanges, new: registry.footnoteExcludedRanges, diff: diff)
                 result = incrementalTokens(oldChars: prevChars, prevTokens: prevTokens, newChars: newChars, blocks: blocks, ns: ns, diff: diff, registry: registry)?.tokens
-                    ?? fullTokens(blocks: blocks, ns: ns, registry: registry)
+                    ?? fullTokens(blocks: blocks, ns: ns, registry: registry, chars: newChars)
             } else {
                 result = prevTokens   // identical text
             }
         } else {
-            result = fullTokens(blocks: blocks, ns: ns, registry: registry)
+            result = fullTokens(blocks: blocks, ns: ns, registry: registry, chars: newChars)
         }
 
         tokensLock.lock()
@@ -88,13 +88,45 @@ extension MarkdownTokenizer {
         tokensLock.unlock()
     }
 
-    static func fullTokens(blocks: [Block], ns: NSString, registry: ExtensionRegistry = .empty) -> [MarkdownToken] {
+    static func fullTokens(blocks: [Block], ns: NSString, registry: ExtensionRegistry = .empty,
+                           chars: [unichar]? = nil) -> [MarkdownToken] {
         let registry = registry.preparingFootnoteContext(in: ns)
         var result: [MarkdownToken] = []
+        // Repeated separators and list items are common on a full read.
+        // Reuse at most one block per kind in this call only. Compare exact
+        // UTF-16 slices in the existing buffer rather than allocating another
+        // substring, hashing it and taking the shared memo lock on each hit.
+        var last: [BlockKind: (units: ArraySlice<unichar>, tokens: [MarkdownToken])] = [:]
         for block in blocks {
-            let delta = block.range.location
-            let relTokens = cachedBlockTokens(kind: block.kind, sub: ns.substring(with: block.range), registry: registry.scoped(to: block.range))
-            result.append(contentsOf: relTokens.map { $0.shifted(by: delta) })
+            let range = block.range
+            // Skip the substring and per-block memo for ordinary prose and
+            // separators. Only the heading needs a block token in this set.
+            if let chars {
+                switch block.kind {
+                case .blank, .paragraph, .thematicBreak, .list, .heading:
+                    if !InlineParser.mayContainMarkup(chars[range.location..<range.upperBound], registry: registry) {
+                        if block.kind == .heading {
+                            result.append(contentsOf: BlockLevelTokenizer.heading(in: ns, range: range))
+                        }
+                        continue
+                    }
+                default: break
+                }
+            }
+            let relative: [MarkdownToken]
+            let local = registry.scoped(to: range)
+            if let chars, range.length <= 4_096, local.footnoteExcludedRanges.isEmpty {
+                let units = chars[range.location..<range.upperBound]
+                if let entry = last[block.kind], entry.units.elementsEqual(units) {
+                    relative = entry.tokens
+                } else {
+                    relative = cachedBlockTokens(kind: block.kind, sub: ns.substring(with: range), registry: local)
+                    last[block.kind] = (units, relative)
+                }
+            } else {
+                relative = cachedBlockTokens(kind: block.kind, sub: ns.substring(with: range), registry: local)
+            }
+            for token in relative { result.append(token.shifted(by: range.location)) }
         }
         return result
     }

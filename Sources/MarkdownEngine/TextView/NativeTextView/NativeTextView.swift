@@ -17,6 +17,9 @@ import AppKit
 import UniformTypeIdentifiers
 
 final class NativeTextView: NSTextView {
+    // AppKit may still own this view after the SwiftUI editor has ended.
+    var editorWasDismantled = false
+
     // MARK: Frame & overscroll state
     var baseContentHeight: CGFloat = 0
     var activeBottomOverscroll: CGFloat = 0

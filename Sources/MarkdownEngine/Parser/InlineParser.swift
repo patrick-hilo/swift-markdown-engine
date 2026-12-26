@@ -93,6 +93,22 @@ enum InlineParser {
 
     // MARK: - Entry point
 
+    // Any opener handled by the four inline passes must take the full
+    // path. False positives are fine. ExtensionRegistry also checks custom
+    // delimiters, including openers outside ASCII, with its normal mask.
+    static func mayContainMarkup(_ units: ArraySlice<unichar>, registry: ExtensionRegistry) -> Bool {
+        guard registry.directives.isEmpty else { return true }
+        for code in units {
+            switch code {
+            case backtick, backslash, bang, lbracket, dollar, asterisk, underscore, 60:
+                return true
+            default:
+                if registry.canStartSpan(with: code) { return true }
+            }
+        }
+        return false
+    }
+
     static func parse(_ text: String, registry: ExtensionRegistry = .empty) -> [InlineNode] {
         let ns = text as NSString
         let len = ns.length

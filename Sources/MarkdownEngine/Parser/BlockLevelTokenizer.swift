@@ -27,8 +27,8 @@ enum BlockLevelTokenizer {
     private static func isWS(_ c: unichar) -> Bool { c == space || c == tab }
 
     /// Content end (excludes trailing CR/LF) and next-line start for the line at `start`.
-    private static func line(in s: NSString, from start: Int) -> (contentEnd: Int, nextStart: Int) {
-        let len = s.length
+    private static func line(in s: NSString, from start: Int, until limit: Int? = nil) -> (contentEnd: Int, nextStart: Int) {
+        let len = limit ?? s.length
         var i = start
         while i < len, s.character(at: i) != lf, s.character(at: i) != cr { i += 1 }
         let contentEnd = i
@@ -90,9 +90,12 @@ enum BlockLevelTokenizer {
 
     // MARK: - Heading  (legacy `^\s*(#{1,6}) +(.*)$`)
 
-    private static func heading(in s: NSString) -> [MarkdownToken] {
-        let len = s.length
-        var i = 0
+    /// A heading without inline markers can be read directly in document
+    /// coordinates. Retain the same scanner for isolated block substrings.
+    static func heading(in s: NSString, range: NSRange? = nil) -> [MarkdownToken] {
+        let start = range?.location ?? 0
+        let len = range?.upperBound ?? s.length
+        var i = start
         while i < len, isWS(s.character(at: i)) { i += 1 }
         let hashStart = i
         while i < len, s.character(at: i) == hash { i += 1 }
@@ -101,7 +104,7 @@ enum BlockLevelTokenizer {
               hashEnd < len, s.character(at: hashEnd) == space else { return [] }
         var contentStart = hashEnd
         while contentStart < len, s.character(at: contentStart) == space { contentStart += 1 }
-        let lineEnd = line(in: s, from: 0).contentEnd
+        let lineEnd = line(in: s, from: start, until: len).contentEnd
         let tokenRange = NSRange(location: hashStart, length: lineEnd - hashStart)
         let markers = [NSRange(location: hashStart, length: hashEnd - hashStart),
                        NSRange(location: hashEnd, length: 1)]
