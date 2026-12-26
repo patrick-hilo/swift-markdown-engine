@@ -332,6 +332,14 @@ enum DocumentAST {
         return .list(range: range, items: items)
     }
 
+    // The block parser has already identified a list. A menu command
+    // needs just the marker, never the inline tree of its content.
+    static func taskMarker(_ line: NSRange, _ text: NSString) -> MarkdownTaskMarker? {
+        let item = listItem(line, text, scoped: false)
+        guard let box = item.checkbox else { return nil }
+        return MarkdownTaskMarker(tick: NSRange(location: box.location + 1, length: 1), checked: item.checked)
+    }
+
     /// Parse one list-item line: indent, marker, optional task checkbox, inline content.
     private static func listItem(_ lineRange: NSRange, _ ns: NSString, scoped: Bool = true, registry: ExtensionRegistry = .empty) -> ListItem {
         let end = NSMaxRange(lineRange)

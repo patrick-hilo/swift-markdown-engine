@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Expose the selected block boundaries, fenced code body and real task markers to host commands using the editor's existing parse. Include revealed markers and exclude code examples and metadata.
+
 - Keep footnote and reference context on ordinary prose edits with punctuation and Unicode letters. Revalidate ambiguous image boundaries and final positions in protected blocks. Reduce layout work while typing in opt-in scrolling documents with at least 32,000 UTF-16 units and 800 line breaks.
 
 - Ignore delayed spell-check results once the editor has been dismantled. The detached text view can otherwise reparse a closed document during another open.
