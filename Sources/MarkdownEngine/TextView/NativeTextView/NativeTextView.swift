@@ -38,6 +38,7 @@ final class NativeTextView: NSTextView {
     var stagedRevealAnchor: (offset: Int, origin: CGFloat)?
     var viewportHeightUpdateScheduled = false
     var viewportLength = 0
+    var viewportExitLength = NativeTextView.viewportThreshold / 2
     var isRevealingViewport = false
     var lastViewportOrigin: CGFloat = 0
     var pendingViewportSelection: NSRange?

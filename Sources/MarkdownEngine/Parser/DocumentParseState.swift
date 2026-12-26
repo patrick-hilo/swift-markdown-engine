@@ -69,6 +69,21 @@ final class DocumentParseState {
     private var verifyCounter: UInt = 0
 #endif
 
+    /// Count real paragraph breaks in the parse buffer, including within a
+    /// single quotation. Stop at the threshold. No new document-sized bridge.
+    func containsParagraphBreaks(_ minimum: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        var count = 0, afterCR = false
+        for unit in chars {
+            if unit == 13 || unit == 0x2029 || (unit == 10 && !afterCR) {
+                count += 1
+                if count >= minimum { return true }
+            }
+            afterCR = unit == 13
+        }
+        return count >= minimum
+    }
+
     /// The block list matching the most recent `tokens(for:edit:)` call —
     /// handed to the restyle so DocumentAST.parse skips the block parser.
     var currentBlocks: [Block] {

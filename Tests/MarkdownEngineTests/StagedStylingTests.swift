@@ -329,6 +329,35 @@ struct StagedStylingTests {
         #expect(view.string == text)
     }
 
+    @Test func countsPhysicalParagraphsInsideABlockOnlyOnceForCRLF() {
+        let state = DocumentParseState()
+        _ = state.tokens(for: "> first\r\n> second\r> third\n> fourth\u{2029}> fifth", edit: nil)
+        #expect(state.containsParagraphBreaks(4))
+        #expect(!state.containsParagraphBreaks(5))
+        state.invalidate()
+        #expect(!state.containsParagraphBreaks(1))
+    }
+
+    @Test func denseQuotationsUseViewportLayoutWithoutChangingShortOrSparseNotes() async {
+        let (coordinator, view, scroll) = makeEditor()
+        view.configuration.usesViewportLayoutForLargeDocuments = true
+        coordinator.configuration = view.configuration
+        let dense = "## Title\n\n> [!NOTE]\n" + String(repeating: "> A quoted paragraph.\n", count: 2_000) + "\nFinal\n"
+        let sparse = String(repeating: "A paragraph of normal prose without a line break. ", count: 900) + "\n\nFinal\n"
+        let short = String(repeating: "> A\n", count: 2_000) + "\nFinal\n"
+        for (text, expected) in [(sparse, false), (dense, true), (short, false)] {
+            #expect(text.utf16.count < NativeTextView.viewportThreshold)
+            coordinator.rebuildTextStorageAndStyle(view, from: text)
+            view.recalcOverscroll(for: scroll, debugTag: "open")
+            #expect(view.usesViewportLayout == expected)
+            await pump(coordinator)
+            #expect(!coordinator.stagedStylingActive)
+            view.recalcOverscroll(for: scroll, debugTag: "localUndo")
+            #expect(view.usesViewportLayout == expected)
+            #expect(view.string == text)
+        }
+    }
+
     @Test func windowedLayoutFinishesAllStylingAndResetsOnShortDocument() async throws {
         let (coordinator, view, scroll) = makeEditor()
         #expect(!view.configuration.usesViewportLayoutForLargeDocuments)
@@ -365,7 +394,7 @@ struct StagedStylingTests {
         view.configuration.usesViewportLayoutForLargeDocuments = true
         view.configuration.heightBehavior = .fitsContent
         view.string = String(repeating: "x", count: NativeTextView.viewportThreshold)
-        coordinator.beginStagedStyling(.init(initial: NSRange(location: 0, length: 10), pending: []))
+        coordinator.beginStagedStyling(.init(initial: NSRange(location: 0, length: 10), pending: [], viewport: true))
         #expect(!view.usesViewportLayout)
         coordinator.cancelStagedStyling()
     }

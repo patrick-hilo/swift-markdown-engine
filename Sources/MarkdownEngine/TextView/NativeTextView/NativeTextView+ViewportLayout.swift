@@ -11,12 +11,16 @@ extension NativeTextView: MarkdownViewportLayout {
     // thousands of code lines. A complete layout would keep those
     // fragments in the edit path after a single jump.
     static let viewportThreshold = 300_000
+    // A compact editor can also have thousands of fragments. Measuring
+    // every preceding fragment on a jump cost >60 ms after a local undo.
+    static let denseViewportThreshold = 32_000
     private static let layoutMargin = 8_000
 
-    func wantsViewportLayout(length: Int) -> Bool {
-        configuration.usesViewportLayoutForLargeDocuments
-            && configuration.heightBehavior == .scrolls
-            && length >= Self.viewportThreshold
+    func wantsViewportLayout(length: Int, state: DocumentParseState) -> Bool {
+        guard configuration.usesViewportLayoutForLargeDocuments,
+              configuration.heightBehavior == .scrolls else { return false }
+        return length >= Self.viewportThreshold ||
+            (length >= Self.denseViewportThreshold && state.containsParagraphBreaks(1_500))
     }
 
     /// Keep a full sample for wrapped prose but avoid seeding TextKit with

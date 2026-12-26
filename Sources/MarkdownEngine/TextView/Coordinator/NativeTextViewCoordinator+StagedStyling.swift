@@ -32,6 +32,7 @@ extension NativeTextViewCoordinator {
     struct StagedStylingPlan: Equatable {
         let initial: NSRange
         let pending: [NSRange]
+        var viewport = false
     }
 
     /// Cuts the document at block ends into the synchronous head and the chunks
@@ -42,7 +43,7 @@ extension NativeTextViewCoordinator {
                              viewport: viewport, includesHead: true)
         guard cuts.count >= 2 else { return nil }
         let initial = NSRange(location: 0, length: cuts[0])
-        return StagedStylingPlan(initial: initial, pending: ranges(between: cuts))
+        return StagedStylingPlan(initial: initial, pending: ranges(between: cuts), viewport: viewport)
     }
 
     /// Block-aligned chunks covering `start ..< length`.
@@ -100,7 +101,11 @@ extension NativeTextViewCoordinator {
             // Seed a conservative scroll range without visiting the last
             // fragment. After the first turn the measured head takes over.
             let length = native.textStorage?.length ?? 0
-            native.usesViewportLayout = native.wantsViewportLayout(length: length)
+            native.usesViewportLayout = plan.viewport && native.configuration.heightBehavior == .scrolls
+                && native.configuration.usesViewportLayoutForLargeDocuments
+            let threshold = length >= NativeTextView.viewportThreshold
+                ? NativeTextView.viewportThreshold : NativeTextView.denseViewportThreshold
+            native.viewportExitLength = threshold / 2
             native.viewportLength = length
             let font = native.baseFont
             let width = max(native.textContainer?.size.width ?? 0, 240)

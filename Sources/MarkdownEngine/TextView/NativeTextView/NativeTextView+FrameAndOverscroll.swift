@@ -36,7 +36,7 @@ extension NativeTextView {
         // measured prefix, including while SwiftUI settles the window width.
         // An explicit restoration or the final pass still measures the end.
         if usesViewportLayout, let length = textStorage?.length {
-            if length < Self.viewportThreshold / 2 || configuration.heightBehavior != .scrolls
+            if length < viewportExitLength || configuration.heightBehavior != .scrolls
                 || !configuration.usesViewportLayoutForLargeDocuments {
                 usesViewportLayout = false
                 estimatedContentHeightFloor = 0
