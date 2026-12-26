@@ -118,7 +118,9 @@ enum MarkdownInputHandler {
         replacementString: String?,
         tokens: [MarkdownToken]
     ) -> Bool {
-        guard let replacement = replacementString,
+        // Auto-wrap only an insertion at the edge of an existing block. A
+        // replacement owns its entire range, including the opening marker.
+        guard affectedCharRange.length == 0, let replacement = replacementString,
               !replacement.isEmpty,
               replacement != "\n" else { return false }
 
@@ -129,7 +131,7 @@ enum MarkdownInputHandler {
             let tokenEnd = NSMaxRange(token.range)
 
             // Typing right after closing marker
-            if affectedCharRange.location == tokenEnd {
+            if affectedCharRange.location == tokenEnd, !replacement.hasPrefix("\n") {
                 if tokenEnd < text.length && text.character(at: tokenEnd) == newlineChar {
                     insertTextProgrammatically(textView, text: replacement,
                                                at: NSRange(location: tokenEnd + 1, length: 0),
@@ -143,7 +145,7 @@ enum MarkdownInputHandler {
             }
 
             // Typing right before opening marker
-            if affectedCharRange.location == token.range.location {
+            if affectedCharRange.location == token.range.location, !replacement.hasSuffix("\n") {
                 if token.range.location > 0 && text.character(at: token.range.location - 1) == newlineChar {
                     insertTextProgrammatically(textView, text: replacement,
                                                at: NSRange(location: token.range.location - 1, length: 0),

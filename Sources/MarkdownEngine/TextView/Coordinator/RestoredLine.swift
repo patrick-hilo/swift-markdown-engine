@@ -16,7 +16,15 @@ enum RestoredLine {
         if isolated, new.first == "#" && plainPrefix(in: old, before: new) { return .heading }
 
         let kind: BlockKind
-        if let bullet = old.first, "-*+".contains(bullet), old.hasPrefix("\(bullet) ") {
+        if old.hasPrefix("> "), new.hasPrefix("> ") {
+            let previous = old.dropFirst(2), current = new.dropFirst(2)
+            // A standalone quote label can change or cease to be an alert.
+            // In either case the caller will repaint the entire quotation.
+            if quoteLabel(previous), quoteLabel(current) { return .blockquote }
+            old = previous
+            new = current
+            kind = .blockquote
+        } else if let bullet = old.first, "-*+".contains(bullet), old.hasPrefix("\(bullet) ") {
             let prefix = ["\(bullet) [ ] ", "\(bullet) [x] ", "\(bullet) [X] "]
                 .first { old.hasPrefix($0) } ?? "\(bullet) "
             guard new.hasPrefix(prefix) else { return nil }
@@ -35,12 +43,43 @@ enum RestoredLine {
             guard !BlockParser.isListItem(before), !BlockParser.isListItem(after) else { return nil }
             kind = .paragraph
         }
-        guard let a = spans(in: old), let b = spans(in: new), a.count == b.count else { return nil }
+        guard let a = spans(in: old, quote: kind == .blockquote),
+              let b = spans(in: new, quote: kind == .blockquote), a.count == b.count else { return nil }
         if a.elementsEqual(b, by: { $0.literal == $1.literal }) { return kind }
         guard let caret, let pair = zip(a, b).first(where: { $0.literal != $1.literal }),
               editedContent(of: pair, before: old, after: new,
                             at: caret - after[..<new.startIndex].utf16.count) else { return nil }
         return kind
+    }
+
+    /// With the same word boundaries and byte-identical punctuation the
+    /// emphasis markers on adjacent quote lines keep their meaning. A label
+    /// beginning with [ can still change the accent of the entire quotation.
+    static func sameQuoteStructure(_ before: String, _ after: String) -> Bool {
+        guard !before.hasPrefix("> ["), !after.hasPrefix("> [") else { return false }
+        func structure(_ line: String) -> [UInt8] {
+            var result: [UInt8] = []
+            var word = false
+            for byte in line.utf8 {
+                switch byte {
+                case 48...57, 65...90, 97...122:
+                    if !word { result.append(65) }
+                    word = true
+                default:
+                    result.append(byte)
+                    word = false
+                }
+            }
+            return result
+        }
+        return structure(before) == structure(after)
+    }
+
+    private static func quoteLabel(_ body: Substring) -> Bool {
+        guard body.first == "[", body.last == "]", body.count >= 3 else { return false }
+        let text = body.dropFirst().dropLast()
+        let label = text.first == "!" ? text.dropFirst() : text
+        return !label.isEmpty && label.allSatisfy { $0.isASCII && $0.isLetter }
     }
 
     private static func plainPrefix(in line: Substring, before heading: Substring) -> Bool {
@@ -77,10 +116,11 @@ enum RestoredLine {
 
     // Use the renderer's tokenizer. Compare bytes because Swift string
     // equality can fold different Unicode spellings into one.
-    private static func spans(in body: Substring) -> [Span]? {
+    private static func spans(in body: Substring, quote: Bool = false) -> [Span]? {
         guard body.first?.isLetter == true || body.first?.isNumber == true else { return nil }
         func ordinary(_ c: Character) -> Bool {
-            c.isLetter || c.isNumber || " .,:;!?*_~-–—'’„“”".contains(c)
+            c.isLetter || c.isNumber || " .,:;!?*_~-–—'’„“”".contains(c) ||
+                (quote && c.unicodeScalars.first?.properties.isEmojiPresentation == true)
         }
         if body.allSatisfy(ordinary) { return [] }
         guard !body.contains("[["), !body.contains("[^"), !body.contains("!["),

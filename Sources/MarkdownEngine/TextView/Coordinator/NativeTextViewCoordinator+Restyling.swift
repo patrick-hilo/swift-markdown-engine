@@ -544,9 +544,15 @@ extension NativeTextViewCoordinator {
         parseGeneration &+= 1
         let parsed = parsedDocument(for: source)
         guard !parseState.frontMatterChanged, !parseState.footnoteContextChanged,
-              parsed.blocks.contains(where: {
-                  $0.kind == kind && ($0.range == line || (kind == .list && NSIntersectionRange($0.range, line) == line))
-              }) else { return false }
+              let index = Block.containing(line.location, in: parsed.blocks) else { return false }
+        let block = parsed.blocks[index]
+        guard block.kind == kind, block.range == line ||
+              ((kind == .list || kind == .blockquote) && NSIntersectionRange(block.range, line) == line) else { return false }
+        // A quote header controls the styling of the lines below it. Rebuild
+        // all of those lines together without invalidating neighbouring blocks.
+        let widenQuote = kind == .blockquote && !RestoredLine.sameQuoteStructure(
+            old.substring(with: prior), new.substring(with: line))
+        let restored = widenQuote ? block.range : line
 
         lastSyncedText = source
         lastComputedStorage = source
@@ -559,7 +565,7 @@ extension NativeTextViewCoordinator {
         pendingBacktickWindow = nil
         pendingPreEditActiveTokenIndices = nil
         activeTokenIndices = activeTokenIndices(parsed: parsed, selection: selection, in: new, suppressed: !view.isEditable)
-        restyleTextView(view, paragraphCandidates: [line], tokens: parsed.tokens,
+        restyleTextView(view, paragraphCandidates: [restored], tokens: parsed.tokens,
                         classified: parsed.classified, blocks: parsed.blocks, localEdit: true)
         previousActiveTokenIndices = activeTokenIndices
         previousCaretLocation = selection.location

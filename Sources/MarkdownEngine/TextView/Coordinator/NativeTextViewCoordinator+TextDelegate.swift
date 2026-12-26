@@ -370,6 +370,13 @@ extension NativeTextViewCoordinator {
             return out
         }
         effectiveParagraphCandidates.append(contentsOf: latexParagraphs)
+        // The text following an edit may have become part of a different
+        // alert. Only the quote at the first untouched line can change.
+        if configuration.rendersAlerts, !needsFullRestyle, let storage = tv.textStorage,
+           let edge = editedParagraphs.last?.upperBound,
+           let quote = MarkdownAlert.changedQuote(at: edge, in: fullText, blocks: parsed.blocks, storage: storage) {
+            effectiveParagraphCandidates.append(quote)
+        }
         // The entire rendered grid is anchored on the first paragraph.
         // When an edit touches any of its rows (typing in a row, or a paste
         // that merges into an existing table), the styler re-emits the anchor

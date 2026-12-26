@@ -34,6 +34,8 @@ extension NSAttributedString.Key {
     /// Int nesting level (1-based) of a blockquote line; the fragment
     /// paints that many vertical bars in the left gutter.
     static let blockquoteLevel = NSAttributedString.Key("BlockquoteLevel")
+    /// Color shared by all wrapped lines of one Markdown alert.
+    static let alertBarColor = NSAttributedString.Key("MarkdownAlertBarColor")
     /// Marks a bullet-list marker char (`-`/`*`/`+`) whose glyph is hidden so
     /// the fragment can paint a `•` in its place. Set to `true`.
     static let bulletMarker = NSAttributedString.Key("BulletListMarker")
@@ -966,7 +968,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
         defer { NSGraphicsContext.restoreGraphicsState() }
         let nsContext = NSGraphicsContext(cgContext: context, flipped: true)
         NSGraphicsContext.current = nsContext
-        theme.mutedText.withAlphaComponent(0.5).setFill()
+        let ordinary = theme.mutedText.withAlphaComponent(0.5)
 
         let fragLocation = fragmentNSRange?.location ?? 0
         let leftEdge = point.x - layoutFragmentFrame.origin.x
@@ -979,9 +981,11 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             guard docStart < ts.length else { continue }
             let tb = lineFragment.typographicBounds
             if let level = ts.attribute(.blockquoteLevel, at: docStart, effectiveRange: nil) as? Int {
+                let alert = ts.attribute(.alertBarColor, at: docStart, effectiveRange: nil) as? NSColor
                 // tb.origin.y is already relative to this layout fragment.
                 let barY = point.y + tb.origin.y
                 for i in 0..<level {
+                    (i == 0 ? alert ?? ordinary : ordinary).setFill()
                     let barX = leftEdge + CGFloat(i) * indentPerLevel + indentPerLevel * 0.25
                     NSBezierPath(rect: CGRect(
                         x: barX, y: barY, width: barWidth, height: tb.height

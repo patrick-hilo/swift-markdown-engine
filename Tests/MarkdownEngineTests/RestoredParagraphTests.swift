@@ -17,6 +17,7 @@ struct RestoredParagraphTests {
         view.isEditable = true
         view.delegate = coordinator
         coordinator.textView = view
+        coordinator.configuration.rendersAlerts = true
         coordinator.rebuildTextStorageAndStyle(view, from: source)
         if let offset {
             let at = NSRange(location: offset, length: 0)
@@ -37,7 +38,8 @@ struct RestoredParagraphTests {
             coordinator.rebuildTextStorageAndStyle(view, from: replacement)
             #expect(view.selectedRange() == NSRange(location: selection, length: 0))
             for key: NSAttributedString.Key in [.font, .foregroundColor, .backgroundColor, .kern,
-                                                .strikethroughStyle, .underlineStyle, .baselineOffset, .paragraphStyle, .link] {
+                                                .strikethroughStyle, .underlineStyle, .baselineOffset, .paragraphStyle, .link,
+                                                .alertBarColor, .blockquoteLevel] {
                 for index in 0..<storage.length {
                     let actual = local.attribute(key, at: index, effectiveRange: nil) as? NSObject
                     let expected = storage.attribute(key, at: index, effectiveRange: nil) as? NSObject
@@ -49,6 +51,33 @@ struct RestoredParagraphTests {
             }
         }
         return true
+    }
+
+    @Test func quoteUndoMatchesFreshStylingOfTheEntireQuote() {
+        for (prefix, one, two, suffix) in [
+            ("Other\n\n> [!NOTE]\n", "> Body 🐝 **bold**", "> 222Body 🐝 **bold**", "\n> More.\n\nLast\n"),
+            ("Start\n\n", "> [!TIP]", "> [!WARNING]", "\n> First\n> Second\n> Third\n\nFinal"),
+            ("Start\n\n", "> [info]", "> [changed]", "\n> Plain text\n"),
+            ("> Hello\n", "> Unicode ä and 👩‍💻", "> Unicode änd and 👩‍💻", "\n> World"),
+            ("Outside\n\n", "> [!NOTE]", "> [!INVALID]", "\n> text\n> **bold**\n> Next\n")
+        ] {
+            let at = prefix.utf16.count
+            let a = prefix + one + suffix, b = prefix + two + suffix
+            #expect(adopt(a, b, selection: at + 2, compareAttributes: true, replaceLineAt: at))
+            #expect(adopt(b, a, selection: at + 2, compareAttributes: true, replaceLineAt: at))
+        }
+    }
+
+    @Test func keepQuotedStructuralEditsAndLiteralLookalikesOnTheFullPath() {
+        for (a, b) in [
+            ("> Line", "Line"), (">> Quote", "> Quote"), ("> > Nested", "> Nested"),
+            ("> Link [a](old)", "> Link [a](new)"), ("> A [[name]]", "> B [[name]]"),
+            ("> [!TIP]", "> [text](link)"), ("> [word]", "> [a b]"),
+            ("~~~\n> Line\n~~~", "~~~\n> Changed\n~~~"), ("$$\n> Line\n$$", "$$\n> Changed\n$$")
+        ] {
+            let caret = (b as NSString).range(of: "> ").location
+            #expect(!adopt(a, b, selection: caret == NSNotFound ? 0 : caret + 2))
+        }
     }
 
     @Test func longTextComparisonIsLiteralAtEveryBufferBoundary() {

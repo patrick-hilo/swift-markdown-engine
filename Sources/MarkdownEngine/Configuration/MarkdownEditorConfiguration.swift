@@ -58,6 +58,8 @@ public struct MarkdownEditorConfiguration: Sendable {
     public var editsTableCells: Bool = false
     /// Display a lone [TOC] paragraph as live links to the document headings.
     public var rendersTableOfContents: Bool = false
+    /// Highlight a single-level quote beginning with a GitHub alert marker.
+    public var rendersAlerts: Bool = false
     /// Resolve explicit Markdown references, fragment links and angle URLs.
     public var resolvesReferenceLinks: Bool = false
 

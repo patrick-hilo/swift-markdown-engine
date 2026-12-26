@@ -92,10 +92,10 @@ enum MarkdownASTStyler {
 
         // Text/regex passes (AST-agnostic); AST code ranges drive the "skip inside code" checks.
         let codeRanges = RangeIndex(collectCodeRanges(in: blocks))
-        let checkboxRanges = RangeIndex(collectCheckboxRanges(in: blocks))
+        let reservedBrackets = RangeIndex(collectReservedBrackets(in: blocks, ctx: ctx))
         let linkRanges = RangeIndex(collectLinkRanges(in: blocks))
         styleAutoLinks(ctx: ctx, codeRanges: codeRanges, linkRanges: linkRanges, into: &attrs)
-        styleIncompleteLinkBrackets(ctx: ctx, codeRanges: codeRanges, checkboxRanges: checkboxRanges, into: &attrs)
+        styleIncompleteLinkBrackets(ctx: ctx, codeRanges: codeRanges, reservedBrackets: reservedBrackets, into: &attrs)
         return attrs
     }
 
@@ -208,12 +208,15 @@ enum MarkdownASTStyler {
         return ranges
     }
 
-    /// Checkbox boxes (`[ ]`/`[x]`), excluded so the incomplete-link pass doesn't repaint their brackets.
-    private static func collectCheckboxRanges(in blocks: [BlockNode]) -> [NSRange] {
+    /// The incomplete-link pass must not repaint task boxes or alert titles.
+    private static func collectReservedBrackets(in blocks: [BlockNode], ctx: Ctx) -> [NSRange] {
         var ranges: [NSRange] = []
         for block in blocks {
             if case .list(_, let items) = block {
                 for item in items where item.checkbox != nil { ranges.append(item.checkbox!) }
+            } else if ctx.config.rendersAlerts, case .blockquote(let range, _) = block,
+                      ctx.inScope(range), let header = MarkdownAlert.header(in: ctx.ns, quote: range) {
+                ranges.append(NSRange(location: header.name.location - 2, length: header.name.length + 3))
             }
         }
         return ranges
@@ -646,7 +649,7 @@ enum MarkdownASTStyler {
         }
     }
 
-    private static func styleIncompleteLinkBrackets(ctx: Ctx, codeRanges: RangeIndex, checkboxRanges: RangeIndex, into attrs: inout [StyledRange]) {
+    private static func styleIncompleteLinkBrackets(ctx: Ctx, codeRanges: RangeIndex, reservedBrackets: RangeIndex, into attrs: inout [StyledRange]) {
         // Every pattern starts with `\[`, so no `[` in the text ⇒ no match: skip
         // all 6 regex sweeps (the 78ms on hits=0 docs).
         guard ctx.ns.range(of: "[").location != NSNotFound else { return }
@@ -686,7 +689,7 @@ enum MarkdownASTStyler {
         for entry in incompleteLinkPatterns where entry.anchorsToScanEnd {
             for scan in ctx.scanRanges {
                 for m in entry.regex.matches(in: ctx.text, options: [], range: scan)
-                    where !isInCode(m.range, codeRanges) && !isInCode(m.range, checkboxRanges) {
+                    where !isInCode(m.range, codeRanges) && !isInCode(m.range, reservedBrackets) {
                     applyMatch(m.range)
                 }
             }
@@ -704,7 +707,7 @@ enum MarkdownASTStyler {
         for entry in incompleteLinkPatterns where !entry.anchorsToScanEnd {
             for scan in bracketLines {
                 for m in entry.regex.matches(in: ctx.text, options: [], range: scan)
-                    where !isInCode(m.range, codeRanges) && !isInCode(m.range, checkboxRanges) {
+                    where !isInCode(m.range, codeRanges) && !isInCode(m.range, reservedBrackets) {
                     applyMatch(m.range)
                 }
             }
@@ -795,7 +798,8 @@ enum MarkdownASTStyler {
 
         case .blockquote(let range, let inlines):
             styleBlockquote(range: range, ctx: ctx, into: &attrs)
-            styleInlines(inlines, font: font, ctx: ctx, into: &attrs)
+            let local = scopedQuoteInlines(inlines, range: range, ctx: ctx)
+            styleInlines(local, font: font, ctx: ctx, into: &attrs)
 
         case .list(_, let items):
             for item in items {
@@ -859,14 +863,34 @@ enum MarkdownASTStyler {
         styleInlines(node.inlines, font: font, ctx: ctx, into: &attrs)
     }
 
+    // A long blockquote is a single AST block. Keep full inline nodes crossing
+    // either boundary, but skip fonts and markers on distant, untouched lines.
+    private static func scopedQuoteInlines(_ inlines: [InlineNode], range: NSRange, ctx: Ctx) -> [InlineNode] {
+        guard ctx.scopedRanges != nil, range.length > 4096 else { return inlines }
+        return inlines.filter { node in
+            switch node {
+            case .text: false
+            case .code(let r, _), .emphasis(_, let r, _, _), .link(let r, _, _, _, _),
+                 .image(let r, _, _, _), .wikiLink(let r, _, _, _), .imageEmbed(let r, _, _),
+                 .inlineLatex(let r, _, _), .escape(let r, _, _): ctx.inScope(r)
+            case .ext(let span): ctx.inScope(span.range)
+            }
+        }
+    }
+
     /// Per-line blockquote: indent, mute content, hide/show `>` markers, tag first char with bar level.
     private static func styleBlockquote(range: NSRange, ctx: Ctx, into attrs: inout [StyledRange]) {
         let indentPerLevel = MarkdownTextLayoutFragment.blockquoteIndentPerLevel
+        let alert = ctx.config.rendersAlerts ? MarkdownAlert.header(in: ctx.ns, quote: range) : nil
         var lineStart = range.location
         let end = NSMaxRange(range)
         while lineStart < end {
             let line = ctx.ns.lineRange(for: NSRange(location: lineStart, length: 0))
             let lineEnd = NSMaxRange(line)
+            if !ctx.inScope(line) {
+                lineStart = lineEnd
+                continue
+            }
             var i = line.location
             var indent = 0
             while i < lineEnd, indent < 3, ctx.ns.character(at: i) == 0x20 || ctx.ns.character(at: i) == 0x09 {
@@ -903,7 +927,17 @@ enum MarkdownASTStyler {
             para.paragraphSpacingBefore = 0
             attrs.append((ctx.ns.paragraphRange(for: tokenRange), [.paragraphStyle: para]))
 
-            if contentRange.length > 0 {
+            if let alert {
+                attrs.append((tokenRange, [.alertBarColor: alert.kind.ink]))
+                if lineStart == range.location {
+                    attrs.append((alert.name, [.foregroundColor: alert.kind.ink, .font: adding(.bold, to: ctx.baseFont)]))
+                    let mark: [NSAttributedString.Key: Any] = ctx.isActive(tokenRange)
+                        ? [.foregroundColor: ctx.theme.mutedText]
+                        : [.foregroundColor: NSColor.clear, .font: ctx.inlineMarkerFont]
+                    attrs.append((NSRange(location: alert.name.location - 2, length: 2), mark))
+                    attrs.append((NSRange(location: alert.name.upperBound, length: 1), mark))
+                }
+            } else if contentRange.length > 0 {
                 attrs.append((contentRange, [.foregroundColor: ctx.theme.mutedText]))
             }
             if ctx.isActive(tokenRange) {
@@ -1095,8 +1129,10 @@ enum MarkdownASTStyler {
             case .heading(_, let range, let markers, let inlines):
                 if !ctx.isActive(range) { shrink(markers, ctx: ctx, into: &attrs) }
                 shrinkInlineMarkers(inlines, ctx: ctx, into: &attrs)
-            case .paragraph(_, let inlines), .blockquote(_, let inlines):
+            case .paragraph(_, let inlines):
                 shrinkInlineMarkers(inlines, ctx: ctx, into: &attrs)
+            case .blockquote(let range, let inlines):
+                shrinkInlineMarkers(scopedQuoteInlines(inlines, range: range, ctx: ctx), ctx: ctx, into: &attrs)
             case .list(_, let items):
                 // Phase A: shrink only inline markers; the list marker is hidden by the bullet/task pass.
                 for item in items { shrinkInlineMarkers(item.inlines, ctx: ctx, into: &attrs) }

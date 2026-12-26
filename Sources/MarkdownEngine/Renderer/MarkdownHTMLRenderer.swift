@@ -83,6 +83,7 @@ public enum MarkdownHTMLRenderer {
     /// `extensions` render their spans (e.g. `<mark>` for highlight); an
     /// unregistered extension's syntax stays literal text. Set `formattedTables`
     /// to render inlines and column alignment instead of plain escaped cells.
+    /// Enable alerts to render standard GitHub alert blockquotes with a heading.
     /// Disable inlineStyles to omit styling from renderer-generated elements.
     /// Any custom extensions remain responsible for their own HTML.
     /// Enable groupHeadingAndText to wrap a heading and its first short
@@ -97,7 +98,8 @@ public enum MarkdownHTMLRenderer {
         headingNavigation: Bool = false,
         referenceLinks: Bool = false,
         inlineStyles: Bool = true,
-        groupHeadingAndText: Bool = false
+        groupHeadingAndText: Bool = false,
+        alerts: Bool = false
     ) -> String {
         let ns = markdown as NSString
         var env = Env(registry: ExtensionRegistry(
@@ -114,7 +116,7 @@ public enum MarkdownHTMLRenderer {
                           var out: [String: any MarkdownDirective] = [:]
                           for directive in directives { out[directive.id] = directive }
                           return out
-                      }(), destinations: destinations, formattedTables: formattedTables, inlineStyles: inlineStyles)
+                      }(), destinations: destinations, formattedTables: formattedTables, inlineStyles: inlineStyles, alerts: alerts)
         let sourceBlocks = BlockParser.parse(markdown, registry: env.registry)
         if referenceLinks { env.references = ReferenceLinks.parse(in: ns, blocks: sourceBlocks) }
         let blocks = DocumentAST.parse(markdown, precomputedBlocks: sourceBlocks, registry: env.registry)
@@ -182,6 +184,7 @@ public enum MarkdownHTMLRenderer {
         var formattedTables = false
         var inlineStyles = true
         var imageParagraph = false
+        var alerts = false
         var references = ReferenceLinks.empty
         static let empty = Env(registry: .empty, byID: [:])
 
@@ -274,7 +277,9 @@ public enum MarkdownHTMLRenderer {
     /// Blockquote inlines are parsed over the block range *including* the `> `
     /// markers, so strip the markers per line and re-parse the content clean.
     private static func renderBlockquote(range: NSRange, ns: NSString, env: Env) -> String {
-        let raw = ns.substring(with: range)
+        let alert = env.alerts ? MarkdownAlert.header(in: ns, quote: range)?.kind : nil
+        let start = alert == nil ? range.location : ns.lineRange(for: NSRange(location: range.location, length: 0)).upperBound
+        let raw = ns.substring(with: NSRange(location: start, length: max(0, range.upperBound - start)))
         let stripped = raw
             .components(separatedBy: "\n")
             .map(stripQuoteMarkers)
@@ -282,7 +287,12 @@ public enum MarkdownHTMLRenderer {
             .joined(separator: "\n")
         let registry = env.registry.preparingFootnoteContext(in: stripped as NSString)
         let inlines = InlineParser.parse(stripped, registry: registry)
-        return "<blockquote>\(renderInlines(inlines, ns: stripped as NSString, env: env))</blockquote>"
+        let body = renderInlines(inlines, ns: stripped as NSString, env: env)
+        guard let alert else { return "<blockquote>\(body)</blockquote>" }
+        let bar = env.inlineStyles ? " style=\"border-left: 3px solid \(alert.css); padding-left: 1em\"" : ""
+        let heading = env.inlineStyles ? " style=\"color: \(alert.css)\"" : ""
+        return "<blockquote class=\"markdown-alert markdown-alert-\(alert.rawValue.lowercased())\"\(bar)>"
+            + "<p\(heading)><strong>\(alert.title)</strong></p><p>\(body)</p></blockquote>"
     }
 
     /// Drop leading indent (≤3 spaces/tabs) then one-or-more `>` each with an

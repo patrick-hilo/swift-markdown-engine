@@ -250,7 +250,10 @@ struct MarkdownLists {
             }
 
             // Skip list / blockquote continuation in code blocks.
-            guard listsEnabled && !isInCodeBlock else { return true }
+            // Return before a marker splits the previous paragraph. It must
+            // not insert another copy of the marker before the existing one.
+            guard listsEnabled && !isInCodeBlock,
+                  affectedCharRange.location > currentLineRange.location else { return true }
 
             // Blockquote continuation: `> foo` → `\n> `, `>>>` stays `>>>`, empty marker → exit.
             let quoteLine = nsText.substring(with: currentLineRange)
@@ -301,8 +304,9 @@ struct MarkdownLists {
                 let marker = markerRaw.trimmingCharacters(in: .whitespaces)
                 let hasCheckbox = marker.range(of: #"\[[ xX]\]"#, options: .regularExpression) != nil
                 let newListItem: String
-                if match.range(at: 2).location != NSNotFound,
-                   let number = Int((listLine as NSString).substring(with: match.range(at: 2))) {
+                if match.range(at: 2).location != NSNotFound {
+                    guard let number = Int((listLine as NSString).substring(with: match.range(at: 2))),
+                          number < Int.max else { return true }
                     if hasCheckbox {
                         newListItem = "\n" + leadingWhitespace + "\(number + 1). [ ] "
                     } else {
