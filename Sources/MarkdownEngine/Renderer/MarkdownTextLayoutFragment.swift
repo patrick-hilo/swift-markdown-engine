@@ -1150,7 +1150,9 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
 // MARK: - Layout Manager Delegate
 
 final class MarkdownLayoutManagerDelegate: NSObject, NSTextLayoutManagerDelegate, NSTextContentStorageDelegate {
-    /// Install only for a tall interactive grid, and only on a storage we own.
+    var tableNavigationRange: NSRange?
+
+    /// Install only for an interactive grid, and only on a storage we own.
     /// Hosts can wrap the layout manager delegate (e.g. for folding).
     static func canCollapseTableRows(in bridge: LayoutBridge?) -> Bool {
         guard let view = bridge?.firstTextContainer?.textView,
@@ -1169,6 +1171,7 @@ final class MarkdownLayoutManagerDelegate: NSObject, NSTextLayoutManagerDelegate
         guard textElement is NSTextParagraph, let range = textElement.elementRange,
               let source = (textContentManager as? NSTextContentStorage)?.textStorage else { return true }
         let i = textContentManager.offset(from: textContentManager.documentRange.location, to: range.location)
+        if let tableNavigationRange, NSLocationInRange(i, tableNavigationRange) { return true }
         return i < 0 || i >= source.length || source.attribute(.collapsedGridLine, at: i, effectiveRange: nil) == nil
     }
 

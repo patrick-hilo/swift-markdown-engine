@@ -148,6 +148,36 @@ extension NativeTextView {
         super.keyDown(with: event)
     }
 
+    /// With collapsed rows TextKit otherwise jumps from the end of the last
+    /// cell to the header. Let its own keyboard navigation see the source
+    /// paragraphs while it resolves a movement, including extended selections.
+    override func doCommand(by selector: Selector) {
+        guard configuration.editsTableCells, !configuration.rawSourceMode,
+              let coordinator = delegate as? NativeTextViewCoordinator,
+              let layout = coordinator.layoutDelegate,
+              let tables = coordinator.cachedParsedDocument?.classified.table, !tables.isEmpty,
+              NSStringFromSelector(selector).hasPrefix("move"),
+              let scope = tableNavigationScope(in: tables) else {
+            super.doCommand(by: selector)
+            return
+        }
+        let previous = layout.tableNavigationRange
+        layout.tableNavigationRange = scope
+        defer { layout.tableNavigationRange = previous }
+        super.doCommand(by: selector)
+    }
+
+    private func tableNavigationScope(in tables: [MarkdownStyler.IndexedToken]) -> NSRange? {
+        let selection = selectedRange()
+        guard selection.location != NSNotFound else { return nil }
+        // Include the adjacent line break, including CRLF at a table boundary.
+        let nearby = MarkdownStyler.scopedSlice(
+            tables, lo: max(0, selection.location - 2), hi: NSMaxRange(selection) + 2
+        )
+        guard let first = nearby.first, let last = nearby.last else { return nil }
+        return NSUnionRange(first.token.range, last.token.range)
+    }
+
     /// Keyboard input at the document caret enters that cell instead of editing hidden delimiters.
     func beginTableCellEditingForSelection(includingEnd: Bool = false) -> Bool {
         let selection = selectedRange()

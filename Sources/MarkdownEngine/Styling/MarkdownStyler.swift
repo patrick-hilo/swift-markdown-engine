@@ -458,14 +458,15 @@ extension MarkdownStyler {
             attrs.append((before, [.paragraphStyle: collapsedPara]))
         }
         attrs.append((line, [.paragraphStyle: para]))
-        var measuredEnd = contentEnd
+        var skipsGridRows = false
         if NSMaxRange(line) < NSMaxRange(paraRange) {
             let after = NSRange(location: NSMaxRange(line), length: NSMaxRange(paraRange) - NSMaxRange(line))
             var hidden: [NSAttributedString.Key: Any] = [.paragraphStyle: collapsedPara]
-            if let tableLayout, ctx.configuration.editsTableCells, tableLayout.rowCount > 64,
+            if tableLayout != nil, ctx.configuration.editsTableCells,
                MarkdownLayoutManagerDelegate.canCollapseTableRows(in: ctx.layoutBridge) {
                 hidden[.collapsedGridLine] = true
-                measuredEnd = min(contentEnd, NSMaxRange(line))
+                skipsGridRows = true
+                collapsedPara.lineBreakMode = .byClipping
             }
             attrs.append((after, hidden))
         }
@@ -503,12 +504,13 @@ extension MarkdownStyler {
         let trailingLength = contentEnd - trailingStart
         if trailingLength > 0 {
             let trailingRange = NSRange(location: trailingStart, length: trailingLength)
-            let visible = NSRange(location: trailingStart, length: max(0, measuredEnd - trailingStart))
-            let trailingText = ctx.nsText.substring(with: visible)
+            // Negative advances can reverse arrow movement when TextKit
+            // navigates the source. Clipped grids need no further shrinking.
+            let kern = skipsGridRows ? 0 : -hiddenRunKern(ctx.nsText.substring(with: trailingRange), font: ctx.latexMarkerFont)
             attrs.append((trailingRange, [
                 .foregroundColor: NSColor.clear,
                 .font: ctx.latexMarkerFont,
-                .kern: -hiddenRunKern(trailingText, font: ctx.latexMarkerFont)
+                .kern: kern
             ]))
         }
 

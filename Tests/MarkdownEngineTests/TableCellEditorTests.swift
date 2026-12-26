@@ -27,6 +27,7 @@ struct TableCellEditorTests {
             view.configuration.textInsets = TextInsets(horizontal: 32, vertical: 0)
             view.textContainer?.lineFragmentPadding = 0
             view.applyReadingWidth(400)
+            coordinator.layoutDelegate = layoutDelegate
             view.textLayoutManager?.delegate = layoutDelegate
             view.layoutBridge = bridge
             view.isEditable = true
@@ -56,6 +57,50 @@ struct TableCellEditorTests {
         }
 
         func close() { view.endTableCellEditing(); window.orderOut(nil) }
+    }
+
+    @Test func onlyAnInteractiveGridWithItsOwnDelegateHidesTheExtraParagraphs() throws {
+        final class HostDelegate: NSObject, NSTextContentStorageDelegate {}
+        let h = try Harness()
+        defer { h.close() }
+        let view = h.view
+        let layout = try #require(view.textLayoutManager)
+        let content = try #require(layout.textContentManager as? NSTextContentStorage)
+        let storage = try #require(view.textStorage)
+        let text = view.string as NSString
+        let data = text.range(of: "| old |")
+        let tail = text.range(of: "Tail.")
+        let host = HostDelegate()
+
+        func check(editable: Bool, hidesData: Bool) {
+            view.configuration.editsTableCells = editable
+            h.coordinator.configuration = view.configuration
+            h.coordinator.rebuildTextStorageAndStyle(view, from: text as String, invalidateLayout: true)
+            layout.ensureLayout(for: layout.documentRange)
+            var starts = Set<Int>()
+            let origin = layout.documentRange.location
+            layout.enumerateTextLayoutFragments(from: origin, options: [.ensuresLayout]) { fragment in
+                starts.insert(layout.offset(from: origin, to: fragment.rangeInElement.location))
+                return true
+            }
+            #expect(starts.contains(h.tableStart))
+            #expect(starts.contains(data.location) == !hidesData, "editor \(editable), host \(content.delegate === host)")
+            #expect(starts.contains(tail.location))
+            #expect(storage.string == text as String)
+        }
+        check(editable: true, hidesData: true)
+        check(editable: false, hidesData: false)
+        check(editable: true, hidesData: true)
+        view.configuration.rawSourceMode = true
+        check(editable: true, hidesData: false)
+        #expect(view.renderedTable(at: h.tableStart) == nil)
+        view.configuration.rawSourceMode = false
+        check(editable: true, hidesData: true)
+        content.delegate = host
+        check(editable: true, hidesData: false)
+        #expect(content.delegate === host)
+        content.delegate = nil
+        check(editable: true, hidesData: true)
     }
 
     @Test func windowResizeKeepsAnUnwrappedLayoutUntilTheTableStopsFitting() throws {
@@ -301,6 +346,70 @@ struct TableCellEditorTests {
         try key("\u{7f}", code: 51, in: h)
         #expect(h.view.string == "|A|\n|-|\n|xy|")
         #expect(h.view.tableCellEditor != nil)
+    }
+
+    @Test func arrowKeysReachTheLastCellWithoutMovingToTheHeaderOrSplittingEmoji() throws {
+        for rows in [1, 50, 64, 1_000] {
+            let prefix = "| A | B |\n|---|---|\n" + String(repeating: "| 1 | 2 |\n", count: rows - 1)
+            let label = "Cafe\u{301}👩🏽‍💻"
+            let table = prefix + "|3|" + label + "|"
+            let h = try Harness(table)
+            defer { h.close() }
+            h.window.makeFirstResponder(h.view)
+            let edge = (table as NSString).length - 1
+            let emoji = (table as NSString).range(of: "👩🏽‍💻")
+            try key("\u{f702}", code: 123, in: h)
+            #expect(h.view.selectedRange() == NSRange(location: edge, length: 0))
+            try key("\u{f702}", code: 123, in: h)
+            #expect(h.view.selectedRange() == NSRange(location: emoji.location, length: 0))
+            try key("\u{f703}", code: 124, in: h)
+            #expect(h.view.selectedRange() == NSRange(location: edge, length: 0))
+            #expect(h.view.tableCellEditor == nil)
+            h.view.doCommand(by: #selector(NSResponder.moveLeftAndModifySelection(_:)))
+            #expect(h.view.selectedRange() == emoji)
+            try key("\u{7f}", code: 51, in: h)
+            #expect(h.view.string.utf8.elementsEqual((prefix + "|3|Cafe\u{301}|").utf8))
+            let field = try #require(h.view.tableCellEditor)
+            #expect(field.cell.row == rows)
+            #expect(field.cell.column == 1)
+            field.undo(nil)
+            #expect(h.view.string.utf8.elementsEqual(table.utf8))
+        }
+    }
+
+    @Test func anUnbrokenHeadingAndComposedCharactersStayInTheContainerDuringNavigation() throws {
+        let header = String(repeating: "W", count: 16_000)
+        let data = String(repeating: "z\u{304}", count: 700)
+        let h = try Harness("|\(header)|\n|-|\n|\(data)|\n\nTail.")
+        defer { h.close() }
+        h.window.makeFirstResponder(h.view)
+        let layout = try #require(h.view.textLayoutManager)
+        let container = try #require(h.view.textContainer)
+        let position = (h.view.string as NSString).range(of: data)
+        h.view.setSelectedRange(NSRange(location: NSMaxRange(position), length: 0))
+        try key("\u{f702}", code: 123, in: h)
+        #expect(h.view.selectedRange().location == NSMaxRange(position) - 2)
+        layout.ensureLayout(for: layout.documentRange)
+        let used = layout.usageBoundsForTextContainer
+        #expect(used.minX >= -0.5)
+        #expect(used.width <= container.size.width + 0.5)
+        #expect(h.view.renderedTable(at: h.tableStart) != nil)
+    }
+
+    @Test func arrowDownAndUpNavigateInTheGridBesideOrdinaryText() throws {
+        let source = "Lead\n\n|A|B|\n|-|-|\n|a|b|\n|x|y|\n\nTail"
+        let h = try Harness(source)
+        defer { h.close() }
+        h.window.makeFirstResponder(h.view)
+        let a = (source as NSString).range(of: "|a|")
+        let x = (source as NSString).range(of: "|x|")
+        h.view.setSelectedRange(NSRange(location: a.location, length: 0))
+        try key("\u{f701}", code: 125, in: h)
+        #expect(h.view.selectedRange().location == x.location)
+        try key("\u{f700}", code: 126, in: h)
+        #expect(h.view.selectedRange().location == a.location)
+        #expect(h.view.string == source)
+        #expect(h.view.tableCellEditor == nil)
     }
 
     @Test func deletionAfterArrowNavigationEditsCellContent() throws {
