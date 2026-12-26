@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Skip automatic URL detection for paragraphs whose markers all belong to code or explicit links. Keep the surrounding paragraph and the requested styling scope for real addresses.
+
 - Let an editor host handle bitmap-only PNG or TIFF pastes asynchronously. Preserve the existing handlers for text, rich content, files and private Markdown. Check clipboard types without requesting a bitmap while validating the menu.
 
 - Allow a host to append a row when Tab leaves the final table cell. The default still exits the table. Restore checkbox groups locally on native undo and redo when every changed marker, the displayed text and all hidden link identifiers agree.

@@ -620,19 +620,31 @@ enum MarkdownASTStyler {
     /// marker skip the detector entirely — it ran language identification on
     /// every restyled paragraph and was a tenth of the per-keystroke CPU.
     private static let autoLinkMarkers = ["://", "www.", "@"]
+    private static let markerPattern = try? NSRegularExpression(
+        pattern: autoLinkMarkers.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|"),
+        options: .caseInsensitive
+    )
 
     private static func containsAutoLinkMarker(_ ns: NSString, in range: NSRange) -> Bool {
         autoLinkMarkers.contains { ns.range(of: $0, options: [.caseInsensitive], range: range).location != NSNotFound }
     }
 
     private static func styleAutoLinks(ctx: Ctx, codeRanges: RangeIndex, linkRanges: RangeIndex, into attrs: inout [StyledRange]) {
-        guard let detector = autoLinkDetector else { return }
-        // The detector runs paragraph by paragraph and only where a marker sits: over a
-        // whole document it tokenised and language-tagged every line, most of them without a URL.
+        guard let detector = autoLinkDetector, let markerPattern else { return }
+        // Each surviving link must contain a marker outside code and explicit
+        // links. Visit only those paragraphs. Keep the whole paragraph as
+        // context for the detector, including excluded text around a real URL.
         var paragraphs: [NSRange] = []
         for scan in ctx.scanRanges where containsAutoLinkMarker(ctx.ns, in: scan) {
-            ctx.ns.enumerateSubstrings(in: scan, options: [.byParagraphs, .substringNotRequired]) { _, range, _, _ in
-                if containsAutoLinkMarker(ctx.ns, in: range) { paragraphs.append(range) }
+            var next = scan.location
+            markerPattern.enumerateMatches(in: ctx.text, range: scan) { match, _, _ in
+                guard let range = match?.range, range.location >= next,
+                      !codeRanges.intersects(range), !linkRanges.intersects(range) else { return }
+                var start = 0, end = 0
+                ctx.ns.getParagraphStart(&start, end: nil, contentsEnd: &end, for: range)
+                next = end
+                let paragraph = NSRange(location: start, length: end - start)
+                paragraphs.append(NSIntersectionRange(paragraph, scan))
             }
         }
         for scan in paragraphs {
