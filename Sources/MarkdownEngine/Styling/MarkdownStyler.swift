@@ -449,9 +449,16 @@ extension MarkdownStyler {
             attrs.append((before, [.paragraphStyle: collapsedPara]))
         }
         attrs.append((line, [.paragraphStyle: para]))
+        var measuredEnd = contentEnd
         if NSMaxRange(line) < NSMaxRange(paraRange) {
             let after = NSRange(location: NSMaxRange(line), length: NSMaxRange(paraRange) - NSMaxRange(line))
-            attrs.append((after, [.paragraphStyle: collapsedPara]))
+            var hidden: [NSAttributedString.Key: Any] = [.paragraphStyle: collapsedPara]
+            if let tableLayout, ctx.configuration.editsTableCells, tableLayout.rowCount > 64,
+               MarkdownLayoutManagerDelegate.canCollapseTableRows(in: ctx.layoutBridge) {
+                hidden[.collapsedGridLine] = true
+                measuredEnd = min(contentEnd, NSMaxRange(line))
+            }
+            attrs.append((after, hidden))
         }
 
         if leadingWhitespaceUnits > 0 {
@@ -487,7 +494,8 @@ extension MarkdownStyler {
         let trailingLength = contentEnd - trailingStart
         if trailingLength > 0 {
             let trailingRange = NSRange(location: trailingStart, length: trailingLength)
-            let trailingText = ctx.nsText.substring(with: trailingRange)
+            let visible = NSRange(location: trailingStart, length: max(0, measuredEnd - trailingStart))
+            let trailingText = ctx.nsText.substring(with: visible)
             attrs.append((trailingRange, [
                 .foregroundColor: NSColor.clear,
                 .font: ctx.latexMarkerFont,

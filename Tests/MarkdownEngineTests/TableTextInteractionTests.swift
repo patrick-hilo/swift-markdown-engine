@@ -223,6 +223,61 @@ struct TableTextInteractionTests {
         #expect(h.view.string == source)
     }
 
+    @Test func dragOffsetsMatchTheSourceAcrossEmptyPaddedAndFormattedCells() throws {
+        let source = "Intro\n\n| A | B | C |\n|---|---|---|\n| **😀** | | a\\|b |\n| e\u{301} | x<br/>y |\n| | | café |\n\nTail"
+        let h = try Harness(source)
+        defer { h.close() }
+        let table = try #require(h.view.renderedTable(at: h.tableStart))
+        let raw = (source as NSString).substring(with: table.range)
+        let content = TableTextContent(table: table, source: raw)
+        var rendered = ""
+        var spans: [(NSRange, TableCellProjection)] = []
+        let rows = TableSourceRow.rows(in: raw)
+        for row in 0..<table.layout.rowCount {
+            for column in 0..<table.layout.columnCount {
+                if column > 0 { rendered += "\t" } else if row > 0 { rendered += "\n" }
+                let span = try #require(rows[row].cell(column))
+                let value = try #require(table.layout.cellText(row: row, column: column))
+                let position = (rendered as NSString).length
+                let region = NSRange(location: position, length: value.length)
+                spans.append((region, TableCellProjection(source: span, formatted: value)))
+                rendered += value.string
+            }
+        }
+        let displayed = "A\tB\tC\n😀\t\ta|b\ne\u{301}\tx\ny\t\n\t\tcafé"
+        #expect(rendered.utf8.elementsEqual(displayed.utf8))
+        for start in 0...displayed.utf16.count {
+            for end in start...displayed.utf16.count {
+                let range = NSRange(location: start, length: end - start)
+                let mapped = spans.compactMap { span, projection -> NSRange? in
+                    let part = NSIntersectionRange(range, span)
+                    guard part.length > 0 else { return nil }
+                    return projection.sourceRange(for: NSRange(location: part.location - span.location, length: part.length))
+                }
+                var expected: NSRange?
+                if let first = mapped.first, let last = mapped.last {
+                    expected = NSRange(location: first.location, length: NSMaxRange(last) - first.location)
+                }
+                #expect(content.sourceRange(for: range) == expected)
+            }
+        }
+    }
+
+    @Test func aMouseReleaseAfterReplacingTheUnderlyingRowCannotOpenAnotherCell() throws {
+        let source = "Intro\n\n|A|B|\n|-|-|\n|one|two|\n\nTail"
+        let h = try Harness(source)
+        defer { h.close() }
+        let table = try #require(h.view.renderedTable(at: h.tableStart))
+        let p = try point(table, row: 1, column: 1)
+        h.view.mouseDown(with: try event(.leftMouseDown, point: p, h: h))
+        #expect(h.view.tablePointer != nil)
+        h.view.insertText("six", replacementRange: (source as NSString).range(of: "two"))
+        h.view.mouseUp(with: try event(.leftMouseUp, point: p, h: h))
+        #expect(h.view.tablePointer == nil)
+        #expect(h.view.tableCellEditor == nil)
+        #expect(h.view.string == source.replacingOccurrences(of: "two", with: "six"))
+    }
+
     @Test func searchRevealsAndDragCopiesBeyondTheReadingColumn() throws {
         let head = (0..<20).map { "H\($0)" }.joined(separator: "|")
         let row = (0..<20).map { "value\($0)" }.joined(separator: "|")

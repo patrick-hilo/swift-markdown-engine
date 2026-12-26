@@ -8,6 +8,7 @@ extension NSAttributedString.Key {
 struct TableCellProjection {
     let text: String
     let sourceUnits: [NSRange]
+    private static let lineBreak = try! NSRegularExpression(pattern: "<br\\s*/?>", options: [.caseInsensitive])
 
     init(source: TableCellSource, formatted: NSAttributedString) {
         let raw = source.text as NSString
@@ -24,11 +25,14 @@ struct TableCellProjection {
             }
             chars.append(raw.character(at: i)); units.append(NSRange(location: i, length: 1)); i += 1
         }
-        let unescaped = String(utf16CodeUnits: chars, count: chars.count) as NSString
-        let regex = try! NSRegularExpression(pattern: "<br\\s*/?>", options: [.caseInsensitive])
-        for match in regex.matches(in: unescaped as String, range: NSRange(location: 0, length: unescaped.length)).reversed() {
-            let first = units[match.range.location], last = units[NSMaxRange(match.range) - 1]
-            units.replaceSubrange(match.range.location..<NSMaxRange(match.range), with: [NSRange(location: first.location, length: NSMaxRange(last) - first.location)])
+        if chars.contains(60) {
+            let unescaped = String(utf16CodeUnits: chars, count: chars.count)
+            let range = NSRange(location: 0, length: chars.count)
+            for match in Self.lineBreak.matches(in: unescaped, range: range).reversed() {
+                let first = units[match.range.location], last = units[NSMaxRange(match.range) - 1]
+                let span = NSRange(location: first.location, length: NSMaxRange(last) - first.location)
+                units.replaceSubrange(match.range.location..<NSMaxRange(match.range), with: [span])
+            }
         }
         var mapped = Array(repeating: NSRange(location: source.range.location, length: 0), count: formatted.length)
         formatted.enumerateAttribute(.tableCellInputRange, in: NSRange(location: 0, length: formatted.length)) { value, output, _ in

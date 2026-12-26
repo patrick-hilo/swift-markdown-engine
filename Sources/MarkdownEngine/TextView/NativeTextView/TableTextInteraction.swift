@@ -22,46 +22,70 @@ struct TableTextSelection {
 struct TablePointer {
     let tableRange: NSRange
     let point: CGPoint
-    let anchor: Int
-    let content: TableTextContent
     let snapshot: String
-    var dragging = false
+    var selection: (anchor: Int, content: TableTextContent)?
+    var dragging: Bool { selection != nil }
 }
 
+/// The display string and its UTF-16 offsets are needed only for a drag.
+/// Build a projection only for cells that actually intersect the selection.
 struct TableTextContent {
-    struct Cell {
-        let row: Int
-        let column: Int
-        let start: Int
-        let projection: TableCellProjection
-    }
-    let text: String
-    let cells: [Cell]
+    let text: NSString
+    private let starts: [Int]
+    private let rows: [TableSourceRow]
+    private let layout: TableLayout
 
     init(table: RenderedTable, source: String) {
-        var text = ""
-        var cells: [Cell] = []
-        let rows = TableSourceRow.rows(in: source)
+        layout = table.layout
+        rows = TableSourceRow.rows(in: source)
+        var output = ""
+        var offsets: [Int] = []
+        var length = 0
         for row in 0..<min(rows.count, table.layout.rowCount) {
             for column in 0..<table.layout.columnCount {
-                if column > 0 { text += "\t" } else if row > 0 { text += "\n" }
-                guard let span = rows[row].cell(column),
-                      let formatted = table.layout.cellText(row: row, column: column) else { continue }
-                let projection = TableCellProjection(source: span, formatted: formatted)
-                cells.append(Cell(row: row, column: column, start: (text as NSString).length, projection: projection))
-                text += projection.text
+                if column > 0 || row > 0 {
+                    output += column > 0 ? "\t" : "\n"
+                    length += 1
+                }
+                // Bridging the growing output to NSString for each offset is quadratic.
+                offsets.append(length)
+                guard let cell = table.layout.cellText(row: row, column: column) else { continue }
+                output += cell.string
+                length += cell.length
             }
         }
-        self.text = text; self.cells = cells
+        text = output as NSString
+        starts = offsets
+    }
+
+    func start(row: Int, column: Int) -> Int? {
+        let index = row * layout.columnCount + column
+        return starts.indices.contains(index) ? starts[index] : nil
     }
 
     func sourceRange(for selected: NSRange) -> NSRange? {
-        let spans = cells.compactMap { cell -> NSRange? in
-            let overlap = NSIntersectionRange(selected, NSRange(location: cell.start, length: (cell.projection.text as NSString).length))
-            guard overlap.length > 0 else { return nil }
-            return cell.projection.sourceRange(for: NSRange(location: overlap.location - cell.start, length: overlap.length))
+        guard selected.length > 0 else { return nil }
+        var lo = 0, hi = starts.count
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if starts[mid] <= selected.location { lo = mid + 1 } else { hi = mid }
         }
-        guard let first = spans.first, let last = spans.last else { return nil }
+        var first: NSRange?, last: NSRange?
+        for i in max(0, lo - 1)..<starts.count {
+            let start = starts[i]
+            if start >= NSMaxRange(selected) { break }
+            let row = i / layout.columnCount, column = i % layout.columnCount
+            guard let formatted = layout.cellText(row: row, column: column) else { continue }
+            let overlap = NSIntersectionRange(selected, NSRange(location: start, length: formatted.length))
+            guard overlap.length > 0, let source = rows[row].cell(column) else { continue }
+            let projection = TableCellProjection(source: source, formatted: formatted)
+            let local = NSRange(location: overlap.location - start, length: overlap.length)
+            if let span = projection.sourceRange(for: local) {
+                if first == nil { first = span }
+                last = span
+            }
+        }
+        guard let first, let last else { return nil }
         return NSRange(location: first.location, length: NSMaxRange(last) - first.location)
     }
 }
@@ -71,7 +95,7 @@ extension NativeTextView: MarkdownTableTextAccess {
         guard !configuration.rawSourceMode, configuration.editsTableCells,
               let selected = tableTextSelection, selected.sourceRange == selectedRange(),
               NSMaxRange(selected.tableRange) <= (string as NSString).length,
-              (string as NSString).substring(with: selected.tableRange) == selected.snapshot else { return nil }
+              NativeTextViewCoordinator.sameSource((string as NSString).substring(with: selected.tableRange), selected.snapshot) else { return nil }
         return selected
     }
 
@@ -88,12 +112,10 @@ extension NativeTextView: MarkdownTableTextAccess {
         guard let cell = tableCell(at: point), let table = renderedTable(at: cell.tableRange.location) else { return false }
         let source = (string as NSString).substring(with: table.range)
         if beginTableEdgeMove(at: point, cell: cell, table: table, source: source) { return true }
-        let content = TableTextContent(table: table, source: source)
-        guard let index = tableTextIndex(at: point, table: table, content: content) else { return false }
         cancelTableTextPointer()
         endTableCellEditing()
         tableTextSelection = nil
-        tablePointer = TablePointer(tableRange: table.range, point: point, anchor: index, content: content, snapshot: source)
+        tablePointer = TablePointer(tableRange: table.range, point: point, snapshot: source)
         window?.makeFirstResponder(self)
         return true
     }
@@ -110,7 +132,17 @@ extension NativeTextView: MarkdownTableTextAccess {
         }
         guard var pointer = tablePointer else { super.mouseDragged(with: event); return }
         guard pointer.dragging || hypot(point.x - pointer.point.x, point.y - pointer.point.y) >= 3 else { return }
-        pointer.dragging = true; tablePointer = pointer
+        if !pointer.dragging {
+            guard let table = renderedTable(at: pointer.tableRange.location), table.range == pointer.tableRange,
+                  unchangedTable(pointer) else { cancelTableTextPointer(); return }
+            let content = TableTextContent(table: table, source: pointer.snapshot)
+            guard let index = tableTextIndex(at: pointer.point, table: table, content: content) else {
+                cancelTableTextPointer()
+                return
+            }
+            pointer.selection = (index, content)
+            tablePointer = pointer
+        }
         startTableDrag(with: event)
         updateTableDragSelection(at: point)
     }
@@ -126,16 +158,20 @@ extension NativeTextView: MarkdownTableTextAccess {
         }
     }
 
+    private func unchangedTable(_ pointer: TablePointer) -> Bool {
+        guard let storage = textStorage, NSMaxRange(pointer.tableRange) <= storage.length else { return false }
+        let source = (storage.string as NSString).substring(with: pointer.tableRange)
+        return NativeTextViewCoordinator.sameSource(source, pointer.snapshot)
+    }
+
     private func updateTableDragSelection(at point: CGPoint) {
-        guard let pointer = tablePointer,
-              let table = renderedTable(at: pointer.tableRange.location),
-              NSMaxRange(table.range) <= (string as NSString).length,
-              (string as NSString).substring(with: table.range) == pointer.snapshot else { cancelTableTextPointer(); return }
-        let content = pointer.content
+        guard let pointer = tablePointer, let (anchor, content) = pointer.selection,
+              let table = renderedTable(at: pointer.tableRange.location), table.range == pointer.tableRange,
+              unchangedTable(pointer) else { cancelTableTextPointer(); return }
         guard let focus = tableTextIndex(at: point, table: table, content: content) else { return }
         let source = pointer.snapshot
-        var selection = NSRange(location: min(pointer.anchor, focus), length: abs(focus - pointer.anchor))
-        if selection.length > 0 { selection = (content.text as NSString).rangeOfComposedCharacterSequences(for: selection) }
+        var selection = NSRange(location: min(anchor, focus), length: abs(focus - anchor))
+        if selection.length > 0 { selection = content.text.rangeOfComposedCharacterSequences(for: selection) }
         guard let local = content.sourceRange(for: selection) else {
             tableTextSelection = nil
             setSelectedRange(NSRange(location: table.range.location, length: 0))
@@ -145,7 +181,7 @@ extension NativeTextView: MarkdownTableTextAccess {
         let range = NSRange(location: table.range.location + local.location, length: local.length)
         setSelectedRange(range)
         tableTextSelection = TableTextSelection(tableRange: table.range, snapshot: source, sourceRange: range,
-                                                text: (content.text as NSString).substring(with: selection))
+                                                text: content.text.substring(with: selection))
         invalidateFragmentSurface(in: table.viewport)
     }
 
@@ -156,7 +192,10 @@ extension NativeTextView: MarkdownTableTextAccess {
         }
         guard let pointer = tablePointer else { super.mouseUp(with: event); return }
         cancelTableTextPointer()
-        if !pointer.dragging { _ = beginTableCellEditing(at: pointer.point) }
+        if !pointer.dragging, unchangedTable(pointer),
+           renderedTable(at: pointer.tableRange.location)?.range == pointer.tableRange {
+            _ = beginTableCellEditing(at: pointer.point)
+        }
     }
 
     func cancelTableTextPointer() {
@@ -243,9 +282,9 @@ extension NativeTextView: MarkdownTableTextAccess {
         guard let target = table.layout.cell(at: local),
               let formatted = table.layout.cellText(row: target.row, column: target.column),
               let rect = table.layout.cellTextRect(row: target.row, column: target.column) else { return nil }
-        guard let cell = content.cells.first(where: { $0.row == target.row && $0.column == target.column }) else { return nil }
+        guard let start = content.start(row: target.row, column: target.column) else { return nil }
         let geometry = TableCellTextGeometry(formatted, size: rect.size, alignment: table.layout.alignments[target.column])
-        return cell.start + geometry.insertionIndex(at: CGPoint(x: local.x - rect.minX, y: local.y - rect.minY))
+        return start + geometry.insertionIndex(at: CGPoint(x: local.x - rect.minX, y: local.y - rect.minY))
     }
 
     public func tableSearchResults(for query: String) -> (tables: [NSRange], matches: [NSRange]) {
@@ -304,17 +343,28 @@ extension NativeTextView: MarkdownTableTextAccess {
         let nearby = MarkdownStyler.scopedSlice(parsed.classified.table, lo: range.location, hi: NSMaxRange(range) + 1)
         guard let token = nearby.first(where: { NSIntersectionRange($0.1.range, range).length > 0 })?.1 else { return nil }
         endTableCellEditing()
-        ensureLayout(forCharacterRange: token.range)
+        ensureLayout(forCharacterRange: NSRange(location: token.range.location, length: 1))
         guard let table = renderedTable(at: token.range.location) else { return nil }
-        let content = TableTextContent(table: table, source: (string as NSString).substring(with: table.range))
         let overlap = NSIntersectionRange(range, table.range)
+        guard overlap.length > 0 else { return nil }
         let local = NSRange(location: overlap.location - table.range.location, length: overlap.length)
-        guard let target = content.cells.first(where: { !$0.projection.displayRanges(for: local).isEmpty }),
-              let cellRect = table.layout.cellTextRect(row: target.row, column: target.column),
-              let formatted = table.layout.cellText(row: target.row, column: target.column),
-              let displayRange = target.projection.displayRanges(for: local).first else { return nil }
-        let geometry = TableCellTextGeometry(formatted, size: cellRect.size, alignment: table.layout.alignments[target.column])
-        let rect = geometry.rect(for: displayRange).offsetBy(dx: cellRect.minX, dy: cellRect.minY)
+        let rows = TableSourceRow.rows(in: (string as NSString).substring(with: table.range))
+        for (row, line) in rows.enumerated() where NSIntersectionRange(line.sourceRange, local).length > 0 {
+            for column in 0..<table.layout.columnCount {
+                guard let span = line.cell(column), NSIntersectionRange(span.range, local).length > 0,
+                      let cellRect = table.layout.cellTextRect(row: row, column: column),
+                      let formatted = table.layout.cellText(row: row, column: column) else { continue }
+                let projection = TableCellProjection(source: span, formatted: formatted)
+                guard let display = projection.displayRanges(for: local).first else { continue }
+                let geometry = TableCellTextGeometry(formatted, size: cellRect.size, alignment: table.layout.alignments[column])
+                let rect = geometry.rect(for: display).offsetBy(dx: cellRect.minX, dy: cellRect.minY)
+                return revealCellRect(rect, in: table)
+            }
+        }
+        return nil
+    }
+
+    private func revealCellRect(_ rect: CGRect, in table: RenderedTable) -> CGRect {
         if let id = table.sourceID {
             var offset = table.offset
             if rect.minX < offset { offset = rect.minX }
@@ -325,23 +375,42 @@ extension NativeTextView: MarkdownTableTextAccess {
         return CGRect(x: table.viewport.minX, y: table.viewport.minY + rect.minY, width: table.viewport.width, height: rect.height)
     }
 
-    func highlightedTableCell(_ cell: NSAttributedString, tableRange: NSRange, row: Int, column: Int) -> NSAttributedString {
-        let hasSelection = tableCellEditor == nil && NSIntersectionRange(selectedRange(), tableRange).length > 0
-        guard hasSelection || findRanges.contains(where: { NSIntersectionRange($0, tableRange).length > 0 }) else { return cell }
-        guard NSMaxRange(tableRange) <= (string as NSString).length,
-              let source = TableCellSource.cell(in: (string as NSString).substring(with: tableRange), row: row, column: column) else { return cell }
-        let projection = TableCellProjection(source: source, formatted: cell)
-        let output = NSMutableAttributedString(attributedString: cell)
-        func highlight(_ range: NSRange, color: NSColor) {
-            guard NSIntersectionRange(range, tableRange).length > 0 else { return }
-            let local = NSRange(location: max(0, range.location - tableRange.location), length: NSMaxRange(range) - max(range.location, tableRange.location))
-            for mapped in projection.displayRanges(for: local) { output.addAttribute(.backgroundColor, value: color, range: mapped) }
+    /// Resolve the source rows and colors once per draw. In particular,
+    /// the cells at the end of a table must not each rescan all earlier rows.
+    func tableCellDecorator(in table: NSRange) -> ((Int, Int, NSAttributedString) -> NSAttributedString)? {
+        let selection = tableCellEditor == nil ? selectedRange() : NSRange()
+        let selected = NSIntersectionRange(selection, table)
+        let matches = findRanges.filter { NSIntersectionRange($0, table).length > 0 }
+        guard selected.length > 0 || !matches.isEmpty,
+              let storage = textStorage, NSMaxRange(table) <= storage.length else { return nil }
+        let rows = TableSourceRow.rows(in: (storage.string as NSString).substring(with: table))
+        let matchColor = configuration.theme.findMatchHighlight.withAlphaComponent(0.35)
+        let currentColor = configuration.theme.findCurrentMatchHighlight
+        let current = findCurrent
+        return { row, column, cell in
+            guard rows.indices.contains(row), let source = rows[row].cell(column) else { return cell }
+            let span = NSRange(location: table.location + source.range.location, length: source.range.length)
+            var painted: NSMutableAttributedString?
+            var projection: TableCellProjection?
+            func highlight(_ range: NSRange, color: NSColor) {
+                let overlap = NSIntersectionRange(range, span)
+                guard overlap.length > 0 else { return }
+                let local = NSRange(location: overlap.location - table.location, length: overlap.length)
+                if projection == nil { projection = TableCellProjection(source: source, formatted: cell) }
+                for mapped in projection?.displayRanges(for: local) ?? [] {
+                    if painted == nil { painted = NSMutableAttributedString(attributedString: cell) }
+                    painted?.addAttribute(.backgroundColor, value: color, range: mapped)
+                }
+            }
+            // Paint the current match last, also when the host selects it.
+            if selected.length > 0 { highlight(selected, color: .selectedTextBackgroundColor) }
+            for range in matches { highlight(range, color: matchColor) }
+            if let current { highlight(current, color: currentColor) }
+            return painted ?? cell
         }
-        // The current match is also the selection while the host's find bar is open;
-        // the match color wins so a table hit looks like a prose hit.
-        if tableCellEditor == nil, selectedRange().length > 0 { highlight(selectedRange(), color: .selectedTextBackgroundColor) }
-        for range in findRanges { highlight(range, color: configuration.theme.findMatchHighlight.withAlphaComponent(0.35)) }
-        if let current = findCurrent { highlight(current, color: configuration.theme.findCurrentMatchHighlight) }
-        return output
+    }
+
+    func highlightedTableCell(_ cell: NSAttributedString, tableRange: NSRange, row: Int, column: Int) -> NSAttributedString {
+        tableCellDecorator(in: tableRange)?(row, column, cell) ?? cell
     }
 }

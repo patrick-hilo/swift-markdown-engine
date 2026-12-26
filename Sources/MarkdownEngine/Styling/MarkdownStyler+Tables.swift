@@ -149,7 +149,7 @@ extension MarkdownStyler {
     /// that is not maths only costs a second cache entry per appearance, while
     /// a miss would leave black glyphs on a dark table.
     static func mayContainInlineLatex(_ source: String) -> Bool {
-        source.contains("$") || source.contains(#"\("#)
+        source.utf8.contains(36) || (source.utf8.contains(92) && source.contains(#"\("#))
     }
 
     /// Cache key prefix for a measured layout.
@@ -296,15 +296,11 @@ extension MarkdownStyler {
             let isWide = naturalSize.width > containerWidth + 0.5
             let imageBounds = CGRect(x: 0, y: 0, width: naturalSize.width, height: naturalSize.height)
             if isWide { wideCount += 1 }
-            let computedSourceID = stableTableSourceID(
-                for: source,
-                occurrenceIndex: occurrenceIndex
-            )
             let mode: RenderedStandaloneBlockMode = isWide
                 ? .collapsedSourceScrollable(
                     markerTexts: [],
                     displayWidth: containerWidth,
-                    sourceID: computedSourceID
+                    sourceID: stableTableSourceID(for: source, occurrenceIndex: occurrenceIndex)
                 )
                 : .collapsedSource(markerTexts: [])
             _ = appendRenderedStandaloneBlock(
@@ -352,9 +348,37 @@ extension MarkdownStyler {
 
         let paddedHeader = pad(header, to: columnCount, with: "")
         let paddedAlign = pad(alignments, to: columnCount, with: .left)
-        let rows = bodyLines.map { pad(parseTableRow($0), to: columnCount, with: "") }
+        let preserveRows = bodyLines.count >= 64 && bodyLines.count * columnCount <= 32_768
+        let rows = bodyLines.map { line in
+            let raw = preserveRows ? measuredRow(line) : parseTableRow(line)
+            return pad(raw, to: columnCount, with: "")
+        }
 
         return ParsedTable(header: paddedHeader, alignments: paddedAlign, rows: rows)
+    }
+
+    // Parsing the cell separators in each old row is independent of every
+    // other row. Cache the unpadded result so moving, resizing or changing
+    // columns never reuses a padded representation.
+    private final class CellRow {
+        let values: [String]
+        init(_ values: [String]) { self.values = values }
+    }
+
+    private static let cellRows: NSCache<NSData, CellRow> = {
+        let cache = NSCache<NSData, CellRow>()
+        cache.countLimit = 8192
+        cache.totalCostLimit = 4 * 1024 * 1024
+        return cache
+    }()
+
+    private static func measuredRow(_ line: String) -> [String] {
+        let key = Data(line.utf8) as NSData
+        if let prior = cellRows.object(forKey: key) { return prior.values }
+        let raw = parseTableRow(line)
+        let cost = 192 + key.length * 3 + raw.count * MemoryLayout<String>.stride
+        cellRows.setObject(CellRow(raw), forKey: key, cost: cost)
+        return raw
     }
 
     private static func parseTableRow(_ line: String) -> [String] {
@@ -810,7 +834,7 @@ extension MarkdownStyler {
     static func stableTableContentHash(for source: String) -> Int {
         var hasher = Hasher()
         hasher.combine("table-overlay-v1")
-        hasher.combine(source)
+        hasher.combine(SourceCacheKey(source))
         return hasher.finalize()
     }
 
@@ -818,7 +842,7 @@ extension MarkdownStyler {
     static func stableTableSourceID(for source: String, occurrenceIndex: Int) -> Int {
         var hasher = Hasher()
         hasher.combine("table-overlay-v2")
-        hasher.combine(source)
+        hasher.combine(SourceCacheKey(source))
         hasher.combine(occurrenceIndex)
         return hasher.finalize()
     }

@@ -52,6 +52,7 @@ extension NSAttributedString.Key {
     static let scrollableBlockFullRange = NSAttributedString.Key("ScrollableBlockFullRange")
     /// The anchor can be indented or follow a code fence.
     static let scrollableBlockInset = NSAttributedString.Key("ScrollableBlockInset")
+    static let collapsedGridLine = NSAttributedString.Key("CollapsedGridLine")
 }
 
 extension NSTextStorage {
@@ -737,9 +738,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
 
             let full = ts.currentBlockRange(at: attrRange.location) ?? attrRange
             let view = self.textLayoutManager?.textContainer?.textView as? NativeTextView
-            let decorate: (Int, Int, NSAttributedString) -> NSAttributedString = { row, column, cell in
-                view?.highlightedTableCell(cell, tableRange: full, row: row, column: column) ?? cell
-            }
+            let decorate = view?.tableCellDecorator(in: full)
             if let scrollable = self.scrollableBlockBox(
                 in: ts, attrRange: attrRange, point: point, naturalHeight: layout.size.height
             ) {
@@ -1146,7 +1145,29 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
 
 // MARK: - Layout Manager Delegate
 
-final class MarkdownLayoutManagerDelegate: NSObject, NSTextLayoutManagerDelegate {
+final class MarkdownLayoutManagerDelegate: NSObject, NSTextLayoutManagerDelegate, NSTextContentStorageDelegate {
+    /// Install only for a tall interactive grid, and only on a storage we own.
+    /// Hosts can wrap the layout manager delegate (e.g. for folding).
+    static func canCollapseTableRows(in bridge: LayoutBridge?) -> Bool {
+        guard let view = bridge?.firstTextContainer?.textView,
+              let delegate = (view.delegate as? NativeTextViewCoordinator)?.layoutDelegate,
+              let storage = view.textLayoutManager?.textContentManager as? NSTextContentStorage else { return false }
+        if storage.delegate == nil { storage.delegate = delegate }
+        return storage.delegate === delegate
+    }
+
+    /// The anchor already renders all rows. Keep their source in text storage
+    /// without laying out a second, invisible paragraph for each row.
+    func textContentManager(
+        _ textContentManager: NSTextContentManager, shouldEnumerate textElement: NSTextElement,
+        options: NSTextContentManager.EnumerationOptions = []
+    ) -> Bool {
+        guard textElement is NSTextParagraph, let range = textElement.elementRange,
+              let source = (textContentManager as? NSTextContentStorage)?.textStorage else { return true }
+        let i = textContentManager.offset(from: textContentManager.documentRange.location, to: range.location)
+        return i < 0 || i >= source.length || source.attribute(.collapsedGridLine, at: i, effectiveRange: nil) == nil
+    }
+
     func textLayoutManager(
         _ textLayoutManager: NSTextLayoutManager,
         textLayoutFragmentFor location: any NSTextLocation,

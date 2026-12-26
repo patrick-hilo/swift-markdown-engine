@@ -445,6 +445,51 @@ struct TableTextDrawingTests {
         ), availableWidth: width).layout
     }
 
+    @Test func aDirtyRectInsideATallGridDrawsOnlyTheIntersectingCells() throws {
+        let source = "A|B|C\n---|---|---\n" + (1...128).map { "r\($0)|Café \($0)|OK\n" }.joined()
+        let table = try layout(source, width: 650)
+        let aqua = try #require(NSAppearance(named: .aqua))
+        let x = table.columnLeft[1] + 3
+        let y = table.rowTop[80] + 3
+        let width = table.columnLeft[2] - x - 3
+        let height = table.rowTop[82] - y - 3
+        var rows: [Int] = []
+        var columns: [Int] = []
+        let image = MarkdownStyler.bitmapImage(size: CGSize(width: width, height: height), appearance: aqua) {
+            table.draw(at: CGPoint(x: 0, y: -y), horizontalOffset: x) { row, column, value in
+                rows.append(row)
+                columns.append(column)
+                return value
+            }
+        }
+        #expect(image.size.width > 0)
+        #expect(rows.count == 2)
+        #expect(Set(rows) == [80, 81])
+        #expect(Set(columns) == [1])
+    }
+
+    @Test func cachedRowsArePaddedOrTruncatedForEachHeader() throws {
+        let raw = String(repeating: "A|Café|a\\|b\n|x|Cafe\u{301}|z|\n", count: 40)
+        let two = try cachedGrid("A|B\n---|---\n" + raw, width: 527)
+        #expect(two.bodyCells.allSatisfy { $0.count == 2 })
+        let four = try cachedGrid("|A|B|C|D|\n---|---|---|---\n" + raw, width: 527)
+        #expect(four.bodyCells.count == 80)
+        #expect(four.bodyCells[78].map(\.string) == ["A", "Café", "a|b", ""])
+        #expect(four.bodyCells[79][1].string.utf8.elementsEqual("Cafe\u{301}".utf8))
+        #expect(four.bodyCells[79][2].string == "z")
+        let again = try cachedGrid("X|Y\n---|---\n" + raw, width: 527)
+        #expect(again.bodyCells.allSatisfy { $0.count == 2 })
+        #expect(again.bodyCells[78][1].string.utf8.elementsEqual("Café".utf8))
+    }
+
+    @Test func tableIdentifiersDistinguishTheSourceBytesAndTheOccurrence() {
+        let source = "| Café |"
+        let first = MarkdownStyler.stableTableSourceID(for: source, occurrenceIndex: 0)
+        #expect(first == MarkdownStyler.stableTableSourceID(for: source, occurrenceIndex: 0))
+        #expect(first != MarkdownStyler.stableTableSourceID(for: source, occurrenceIndex: 1))
+        #expect(first != MarkdownStyler.stableTableSourceID(for: "| Cafe\u{301} |", occurrenceIndex: 0))
+    }
+
     @Test func largeGridReusesOnlyByteIdenticalBodyCells() throws {
         let source = "| Café | e |\n|---|---|\n"
             + String(repeating: "| Café | Cafe\u{301} |\n", count: 100)

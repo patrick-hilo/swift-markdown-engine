@@ -175,6 +175,13 @@ final class TableLayout: NSObject {
     /// several milliseconds per frame on a table with many rows.
     func draw(at origin: CGPoint, horizontalOffset: CGFloat = 0, clip: CGRect? = nil, decorate: ((Int, Int, NSAttributedString) -> NSAttributedString)? = nil) {
         drawCount += 1
+        // A fragment can cover thousands of rows even when the dirty
+        // rectangle covers only one screen. Work in the caller's coordinates.
+        var visibleBox = clip
+        if let dirty = NSGraphicsContext.current?.cgContext.boundingBoxOfClipPath {
+            visibleBox = clip?.intersection(dirty) ?? dirty
+        }
+        if visibleBox?.isEmpty == true { return }
         let border = Self.borderWidth
         let x0 = origin.x - horizontalOffset
         let y0 = origin.y
@@ -221,8 +228,8 @@ final class TableLayout: NSObject {
         }
         separators.stroke()
 
-        for row in 0..<rowCount where rowIsVisible(row, y0: y0, clip: clip) {
-            for column in 0..<columnCount where columnIsVisible(column, x0: x0, clip: clip) {
+        for row in 0..<rowCount where rowIsVisible(row, y0: y0, clip: visibleBox) {
+            for column in 0..<columnCount where columnIsVisible(column, x0: x0, clip: visibleBox) {
                 guard let cell = cellText(row: row, column: column),
                       var rect = cellTextRect(row: row, column: column) else { continue }
                 rect.origin.x += x0

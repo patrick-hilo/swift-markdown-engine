@@ -9,6 +9,7 @@ struct TableSourceRow {
     var hasOpeningPipe: Bool { spans.first?.location == 1 }
     let hasClosingPipe: Bool
     var columnCount: Int { spans.count }
+    var sourceRange: NSRange { NSRange(location: origin, length: line.length) }
     var rawCells: [NSRange] { spans.map { NSRange(location: origin + $0.location, length: $0.length) } }
 
     init(_ raw: String, offset: Int = 0) {

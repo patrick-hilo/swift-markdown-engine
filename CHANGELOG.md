@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Map only selected cells back to Markdown, reuse row positions when highlighting find results and discard a stale cell click if the source changed before mouse-up.
+
+- Clip table text to the dirty rectangle and skip the hidden source paragraphs of tall rendered grids. Reuse unchanged rows across edits without losing columns or Unicode spelling.
+
 - Reuse the measurements of unchanged cells in large tables. Bound the retained source text, honor link and strikethrough colors and avoid laying out hidden rows when editing a cell.
 
 - Check the next line before looking for table delimiters in prose. Avoid materializing ordinary paragraphs during block classification when there is no possible extension or table.
