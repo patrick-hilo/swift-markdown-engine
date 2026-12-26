@@ -1073,10 +1073,13 @@ enum MarkdownASTStyler {
                 return
             }
         } else {
-            var raw = ctx.ns.substring(with: urlRange)
-            let local = ctx.config.resolvesReferenceLinks && (raw.hasPrefix("#") || raw.lowercased().hasPrefix("mailto:"))
-            if !local && !raw.contains("://") { raw = "https://" + raw }
-            destination = URL(string: raw)
+            var raw = ReferenceLinks.inlineDestination(ctx.ns.substring(with: urlRange))
+            if ctx.config.resolvesReferenceLinks {
+                destination = ReferenceLinks.openableURL(raw)
+            } else {
+                if !raw.contains("://") { raw = "https://" + raw }
+                destination = URL(string: raw)
+            }
         }
         let isActive = ctx.isActive(range)
         if let url = destination {

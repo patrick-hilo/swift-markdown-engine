@@ -8,21 +8,35 @@ struct ReferenceLinks: Equatable {
 
     static func parse(in text: NSString, blocks: [Block]) -> ReferenceLinks {
         var result = ReferenceLinks()
+        visit(in: text, blocks: blocks) { key, target, _ in
+            if result.values[key] == nil { result.values[key] = target }
+            return false
+        }
+        return result
+    }
+
+    private static func visit(in text: NSString, blocks: [Block], _ body: (String, String, NSRange) -> Bool) {
         // Gate the expensive part. The ordinary document, even with many
         // inline links and no definitions, needs no substring allocations.
-        guard text.range(of: "]:", options: .literal).location != NSNotFound else { return result }
+        guard text.range(of: "]:", options: .literal).location != NSNotFound else { return }
         for block in blocks where block.kind == .paragraph {
             let range = block.range
             guard range.length >= 5, NSMaxRange(range) <= text.length else { continue }
             var i = range.location
             while i < range.location + 3 && text.character(at: i) == 32 { i += 1 }
             guard text.character(at: i) == 91, text.character(at: i + 1) != 94 else { continue }
-            for line in text.substring(with: range).split(whereSeparator: \.isNewline) {
+            let content = text.substring(with: range)
+            var cursor = content.startIndex
+            var offset = range.location
+            for line in content.split(whereSeparator: \.isNewline) {
                 guard let (key, target) = definition(line) else { break }
-                if result.values[key] == nil { result.values[key] = target }
+                offset += content[cursor..<line.startIndex].utf16.count
+                let extent = NSRange(location: offset, length: line.utf16.count)
+                if body(key, target, extent) { return }
+                cursor = line.endIndex
+                offset += extent.length
             }
         }
-        return result
     }
 
     private static func key(_ text: String) -> String {
@@ -37,20 +51,64 @@ struct ReferenceLinks: Equatable {
         let name = trimmed.dropFirst()[..<end]
         guard name.first != "^", !name.contains("["), name.utf16.count <= 999 else { return nil }
         let id = key(String(name))
-        let rest = trimmed[end...].dropFirst(2).trimmingCharacters(in: .whitespaces)
-        guard !id.isEmpty, !rest.isEmpty else { return nil }
-        let pieces = rest.split(maxSplits: 1, whereSeparator: \.isWhitespace)
-        guard let target = pieces.first else { return nil }
-        if pieces.count == 2 {
-            let title = pieces[1].trimmingCharacters(in: .whitespaces)
+        guard !id.isEmpty, let target = address(String(trimmed[end...].dropFirst(2))) else { return nil }
+        return (id, String(target))
+    }
+
+    /// Bounds of the destination alone, excluding angle brackets and an
+    /// optional Markdown title. Do not truncate malformed titles into working
+    /// links. The common single-token form returns the entire slice.
+    static func address(_ raw: String) -> Substring? {
+        var rest = raw[...]
+        while rest.first?.isWhitespace == true { rest.removeFirst() }
+        while rest.last?.isWhitespace == true { rest.removeLast() }
+        guard !rest.isEmpty else { return nil }
+        let target: Substring
+        if rest.first == "<" {
+            guard let end = rest.firstIndex(of: ">") else { return nil }
+            target = rest.dropFirst()[..<end]
+            rest = rest[rest.index(after: end)...]
+        } else {
+            target = rest.prefix(while: { !$0.isWhitespace })
+            rest = rest[target.endIndex...]
+        }
+        guard !target.isEmpty, !target.contains("<"), !target.contains(">"),
+              !target.contains("\\"), !target.utf8.contains(where: { $0 < 32 }) else { return nil }
+        if !rest.isEmpty {
+            guard rest.first?.isWhitespace == true else { return nil }
+            let title = rest.drop(while: \.isWhitespace)
             guard title.count >= 2, (title.first == "\"" && title.last == "\"")
                 || (title.first == "'" && title.last == "'")
                 || (title.first == "(" && title.last == ")") else { return nil }
         }
-        var value = target
-        if target.hasPrefix("<"), target.hasSuffix(">") { value = target.dropFirst().dropLast() }
-        guard !value.isEmpty, !value.contains("<"), !value.contains(">"), !value.contains("\\") else { return nil }
-        return (id, String(value))
+        return target
+    }
+
+    /// Parse only when the token may have a title or a wrapper. Regular
+    /// links are the hot path for styling and HTML export.
+    static func inlineDestination(_ raw: String) -> String {
+        guard raw.first == "<" || raw.utf8.contains(where: { $0 <= 32 }) else { return raw }
+        return address(raw).map(String.init) ?? raw
+    }
+
+    /// A target range belongs to the current source, not a cached value map.
+    /// Search only on an explicit edit command. Moving paragraphs or adding
+    /// emoji may change the offset without changing the address.
+    static func destinationRange(for label: String, in text: NSString, blocks: [Block]) -> NSRange? {
+        let wanted = key(label)
+        guard !wanted.isEmpty else { return nil }
+        var result: NSRange?
+        visit(in: text, blocks: blocks) { name, address, line in
+            guard name == wanted else { return false }
+            let start = text.range(of: "]:", options: .literal, range: line)
+            guard start.location != NSNotFound else { return false }
+            let value = text.range(of: address, options: .literal, range: NSRange(
+                location: start.upperBound, length: line.upperBound - start.upperBound))
+            guard value.location != NSNotFound else { return false }
+            result = value
+            return true
+        }
+        return result
     }
 
     static func isDefinitionBlock(_ content: String) -> Bool {
@@ -68,11 +126,19 @@ struct ReferenceLinks: Equatable {
     }
 
     func editorURL(_ range: NSRange, in text: NSString) -> URL? {
-        guard let target = lookup(range, in: text), let url = URL(string: target) else { return nil }
-        if target.hasPrefix("#") { return url }
+        lookup(range, in: text).flatMap(Self.openableURL)
+    }
+
+    /// Keep a relative document path distinct from a network address.
+    /// The host may have its own file navigation, so do not manufacture a URL.
+    static func openableURL(_ target: String) -> URL? {
+        guard !target.isEmpty, !target.contains("\\"),
+              !target.utf8.contains(where: { $0 < 32 || $0 == 127 }),
+              let url = URL(string: target), url.user == nil, url.password == nil else { return nil }
+        if target.hasPrefix("#") { return target.utf16.count > 1 ? url : nil }
         switch url.scheme?.lowercased() {
         case "http", "https": return url.host?.isEmpty == false ? url : nil
-        case "mailto": return url
+        case "mailto": return url.path.isEmpty ? nil : url
         default: return nil
         }
     }

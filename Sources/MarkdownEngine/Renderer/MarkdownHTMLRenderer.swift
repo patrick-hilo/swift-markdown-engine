@@ -455,9 +455,14 @@ public enum MarkdownHTMLRenderer {
                 guard let destination = env.references.lookup(url, in: ns) else { return escape(ns.substring(with: range)) }
                 raw = destination
             } else {
-                raw = ns.substring(with: url)
+                raw = ReferenceLinks.inlineDestination(ns.substring(with: url))
             }
-            guard let href = env.destinations.link(raw) else { return label }
+            // Only a parsed, angle-wrapped address can include spaces.
+            // Never turn a malformed title into part of a URL.
+            let address = raw.utf8.contains(32) && (ReferenceLinks.isReference(markers, in: ns) ||
+                ReferenceLinks.address(ns.substring(with: url)) != nil)
+                ? raw.replacingOccurrences(of: " ", with: "%20") : raw
+            guard let href = env.destinations.link(address) else { return label }
             return "<a href=\"\(escape(href))\">\(label)</a>"
 
         case .image(_, let alt, let url, _):

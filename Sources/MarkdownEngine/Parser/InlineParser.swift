@@ -636,11 +636,26 @@ enum InlineParser {
     private static func balancedParen(_ ns: NSString, _ len: Int, from: Int) -> Int? {
         var depth = 1
         var k = from
+        var close: unichar = 0
+        var hasTarget = false
         while k < len {
             let ch = ns.character(at: k)
-            if ch == newline { return nil }
-            if ch == lparen { depth += 1 }
+            if ch == newline || ch == 13 { return nil }
+            if close != 0 {
+                if ch == close { close = 0 }
+                else if ch == 92 && k + 1 < len && ns.character(at: k + 1) == close { k += 1 }
+            } else if ch == lparen { depth += 1 }
             else if ch == rparen { depth -= 1; if depth == 0 { return k } }
+            else if depth == 1 {
+                // Parentheses inside <a path> or an optional quoted title
+                // do not close the enclosing Markdown destination.
+                if !hasTarget && ch == 60 { close = 62 }
+                else if hasTarget && (ch == 34 || ch == 39) {
+                    let before = ns.character(at: k - 1)
+                    if before == 32 || before == 9 { close = ch }
+                }
+            }
+            if ch != 32 && ch != 9 { hasTarget = true }
             k += 1
         }
         return nil

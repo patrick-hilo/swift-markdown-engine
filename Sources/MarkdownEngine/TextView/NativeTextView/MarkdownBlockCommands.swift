@@ -95,10 +95,15 @@ public struct MarkdownTaskMarker: Equatable, Sendable {
 }
 
 extension NativeTextView: MarkdownBlockCommandAccess {
-    private var commandContext: (NSRange, NSString, [Block])? {
+    var commandCoordinator: NativeTextViewCoordinator? {
         if #available(macOS 15.0, *), isWritingToolsActive { return nil }
         guard !editorWasDismantled, !configuration.rawSourceMode, !hasMarkedText(), selectedRanges.count == 1,
               let coordinator = delegate as? NativeTextViewCoordinator, !coordinator.isWritingToolsActive else { return nil }
+        return coordinator
+    }
+
+    private var commandContext: (NSRange, NSString, [Block])? {
+        guard let coordinator = commandCoordinator else { return nil }
         let text = string
         return (selectedRange(), text as NSString, coordinator.parsedDocument(for: text).blocks)
     }

@@ -46,17 +46,24 @@ extension NativeTextViewCoordinator {
     @objc private func refreshContextAfterUndo(_ notification: Notification) {
         guard let manager = notification.object as? UndoManager,
               manager === undoManagers[documentId ?? "__default__"] else { return }
+        // AppKit may undo a replacement without textDidChange. Invalidate
+        // synchronously: even a same-length restoration can point to another
+        // destination when a menu reads the parse before the next turn.
+        parseGeneration &+= 1
         let currentDocument = documentId
         DispatchQueue.main.async { [weak self] in
             guard let self, self.documentId == currentDocument, let view = self.textView,
                   !view.hasMarkedText() else { return }
             let source = view.string
             let hasHeader = source.hasPrefix("---") || self.cachedParsedText?.hasPrefix("---") == true
-            guard hasHeader || (self.cachedExtensionRegistry.entries.contains(where: { $0.syntax.isFootnoteReference })
+            // Rebuilding the parse already refreshes dependent paragraphs
+            // when the reference map changes. No full restyle is necessary.
+            let references = self.cachedExtensionRegistry.referenceLinks &&
+                (self.parseState.currentReferences != .empty || source.range(of: "]:", options: .literal) != nil)
+            guard references || hasHeader || (self.cachedExtensionRegistry.entries.contains(where: { $0.syntax.isFootnoteReference })
                 && (BracketMarker.footnote.occurs(in: source) || self.cachedParsedText.map(BracketMarker.footnote.occurs(in:)) == true)) else { return }
             // Undo can restore source without a delegate edit. Reuse the normal
             // parse-state context comparison; ordinary undo needs no global style pass.
-            self.parseGeneration &+= 1
             _ = self.parsedDocument(for: source)
             guard self.parseState.footnoteContextChanged || self.parseState.frontMatterChanged else { return }
             let origin = view.enclosingScrollView?.contentView.bounds.origin
