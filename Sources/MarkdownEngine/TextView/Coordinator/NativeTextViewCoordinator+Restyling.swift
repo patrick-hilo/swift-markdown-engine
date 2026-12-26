@@ -17,7 +17,8 @@ extension NativeTextViewCoordinator {
     func rebuildTextStorageAndStyle(
         _ textView: NSTextView,
         from text: String,
-        invalidateLayout: Bool = false
+        invalidateLayout: Bool = false,
+        startAtTop: Bool = false
     ) {
         // Suppress the re-entrant textViewDidChangeSelection that `textView.string =`
         // and the setAttributedString transfer below fire synchronously (71ms of
@@ -104,6 +105,7 @@ extension NativeTextViewCoordinator {
 
         // Kept for the end-of-rebuild selection replay (see below); raw mode leaves it nil.
         var parsedForReplay: ParsedDocument?
+        var initialInsertion = NSRange(location: 0, length: 0)
         // A large document styles only its head here; the rest follows in background
         // chunks (see `NativeTextViewCoordinator+StagedStyling`).
         var stagedPlan: StagedStylingPlan?
@@ -128,9 +130,15 @@ extension NativeTextViewCoordinator {
             cachedCodeBlockTokens = parsed.codeBlockTokensWithIndices
             lastCodeSelKey = nil
             let tokens = parsed.tokens
-            // AppKit puts the selection at the end of replaced text, so a rebuild with new
-            // text styles for the caret it will have after the transfer below.
-            let styledSelection = textChanges ? NSRange(location: nsDisplay.length, length: 0) : textView.selectedRange()
+            // Style once for the caret we will install. AppKit otherwise leaves the
+            // insertion point after the replacement, even when the viewport is at the top.
+            let styledSelection: NSRange
+            if startAtTop {
+                initialInsertion.location = DocumentAST.initialInsertionLocation(in: nsDisplay, first: parsed.blocks.first)
+                styledSelection = initialInsertion
+            } else {
+                styledSelection = textChanges ? NSRange(location: nsDisplay.length, length: 0) : textView.selectedRange()
+            }
             // Hide caret from styling when read-only, else clicks reveal raw token syntax.
             let caretLocation = textView.isEditable ? styledSelection.location : -1
             activeTokenIndices = activeTokenIndices(
@@ -209,8 +217,8 @@ extension NativeTextViewCoordinator {
                 liveStorage.setAttributedString(storage)
             }
             liveStorage.endEditing()
+            if startAtTop { textView.setSelectedRange(initialInsertion) }
         }
-
 
         textView.typingAttributes = TextStylingService.makeBaseTypingAttributes(
             font: baseFont,

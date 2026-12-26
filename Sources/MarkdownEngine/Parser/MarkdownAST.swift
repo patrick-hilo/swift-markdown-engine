@@ -234,6 +234,23 @@ enum DocumentAST {
         ))
     }
 
+    /// On first open put insertion after a leading marker, never inside a checkbox.
+    /// Use the same first-line parse as drawing, without parsing any inline text.
+    static func initialInsertionLocation(in ns: NSString, first: Block?) -> Int {
+        guard let first, first.range.location == 0, ns.length > 0 else { return 0 }
+        switch first.kind {
+        case .list:
+            let line = ns.lineRange(for: NSRange(location: 0, length: 0))
+            return listItem(line, ns, scoped: false).contentRange.location
+        case .heading:
+            if case .heading(_, _, let markers, _) = heading(first.range, ns, scoped: false),
+               let marker = markers.first { return NSMaxRange(marker) }
+            return 0
+        default:
+            return 0
+        }
+    }
+
     /// ATX heading: optional indent, `#`×level, space(s), then inline content.
     private static func heading(_ range: NSRange, _ ns: NSString, scoped: Bool = true, registry: ExtensionRegistry = .empty) -> BlockNode {
         let end = NSMaxRange(range)

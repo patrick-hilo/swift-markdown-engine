@@ -140,6 +140,71 @@ struct StagedStylingTests {
         }
     }
 
+    @Test func firstLineInsertionStaysOutsideMarkersAndLeavesTaskGlyphsClickable() throws {
+        for (text, start) in [
+            ("- [ ] text\n", 6), ("* [x] item", 6), ("1. [X] next\n", 7),
+            ("12. entry", 4), ("- item", 2), ("###  title\n", 5),
+            ("#not-a-heading", 0), ("⭐️\n", 0), ("\n- [ ] task", 0), ("", 0),
+        ] {
+            let (coordinator, view, _) = makeEditor()
+            coordinator.rebuildTextStorageAndStyle(view, from: text, startAtTop: true)
+            #expect(view.selectedRange() == NSRange(location: start, length: 0), "\(text)")
+            if text.hasPrefix("- [ ]") {
+                let storage = try #require(view.textStorage)
+                #expect(storage.attribute(.taskCheckbox, at: 2, effectiveRange: nil) as? Bool == false)
+            }
+        }
+    }
+
+    @Test func initialInsertionPointAndStylingAgreeBeforeAndAfterTheStagedOpen() async throws {
+        let (coordinator, view, scroll) = makeEditor()
+        view.configuration.usesViewportLayoutForLargeDocuments = true
+        coordinator.configuration = view.configuration
+        let text = "**Beginning**\n\n" + String(repeating: "Ordinary text in the body.\n\n", count: 12_000) + "**End**"
+        let start = NSRange(location: 0, length: 0)
+        coordinator.rebuildTextStorageAndStyle(view, from: text, startAtTop: true)
+        view.recalcOverscroll(for: scroll, debugTag: "open")
+        try #require(coordinator.stagedStylingActive)
+        #expect(view.selectedRange() == start)
+        #expect(coordinator.previousSelectedRange == start)
+        #expect(coordinator.previousCaretLocation == 0)
+        #expect(coordinator.previousActiveTokenIndices == coordinator.activeTokenIndices)
+        let origin = scroll.contentView.bounds.minY
+        await pump(coordinator)
+        #expect(view.selectedRange() == start)
+        #expect(abs(scroll.contentView.bounds.minY - origin) < 1)
+        #expect(view.string == text)
+    }
+
+    @Test func targetingTheBeginningOnceDoesNotOverrideExplicitNavigation() async throws {
+        let (coordinator, view, scroll) = makeEditor()
+        let text = "Document\n\n" + String(repeating: "Further paragraphs.\n\n", count: 4_000) + "Target"
+        coordinator.rebuildTextStorageAndStyle(view, from: text, startAtTop: true)
+        view.recalcOverscroll(for: scroll, debugTag: "open")
+        let target = (text as NSString).range(of: "Target")
+        view.setSelectedRange(target)
+        await pump(coordinator)
+        #expect(view.selectedRange() == target)
+        coordinator.rebuildTextStorageAndStyle(view, from: text)
+        await pump(coordinator)
+        #expect(view.selectedRange() == target)
+        coordinator.rebuildTextStorageAndStyle(view, from: text, startAtTop: true)
+        #expect(view.selectedRange() == NSRange(location: 0, length: 0))
+        await pump(coordinator)
+    }
+
+    @Test func rawDocumentsRespectTheOptInAndOtherHostsKeepAppKitBehavior() {
+        let (coordinator, view, _) = makeEditor()
+        coordinator.configuration.rawSourceMode = true
+        let text = "👩‍💻 **Draft**"
+        coordinator.rebuildTextStorageAndStyle(view, from: text, startAtTop: true)
+        #expect(view.selectedRange() == NSRange(location: 0, length: 0))
+        #expect(view.string == text)
+        let replacement = "New \(text)"
+        coordinator.rebuildTextStorageAndStyle(view, from: replacement)
+        #expect(view.selectedRange() == NSRange(location: replacement.utf16.count, length: 0))
+    }
+
     @Test func denseChunksLimitOnlyOptedInParagraphsAndKeepWholeBlocks() throws {
         let blocks = (0..<32_000).map { Block(kind: .paragraph, range: NSRange(location: $0 * 10, length: 10)) }
         let ordinary = try #require(NativeTextViewCoordinator.stagedStylingPlan(blocks: blocks, length: 320_000))

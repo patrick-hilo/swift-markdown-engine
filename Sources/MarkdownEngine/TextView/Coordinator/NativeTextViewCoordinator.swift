@@ -95,6 +95,8 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate {
     /// by the end of a staged open.
     var onDocumentWillOpen: ((NSTextView) -> Void)?
     var onDocumentDidOpen: ((NSTextView) -> Void)?
+    // Unlike didInitialFormatting, this survives an external text change or a mode flip.
+    var hasLoadedDocument = false
     var didInitialFormatting: Bool = false
     /// One-shot guard so `updateCodeBlockSelection` only forces a full-document layout once per document.
     var didEnsureLayoutForCurrentDocument: Bool = false

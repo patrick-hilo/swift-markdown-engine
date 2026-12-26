@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Let editors opt in to starting on the first line, after list and heading markers. Style for that insertion point on the initial transfer and keep explicit navigation during staged loading.
+
 - Map only selected cells back to Markdown, reuse row positions when highlighting find results and discard a stale cell click if the source changed before mouse-up.
 
 - Clip table text to the dirty rectangle and skip the hidden source paragraphs of tall rendered grids. Reuse unchanged rows across edits without losing columns or Unicode spelling.

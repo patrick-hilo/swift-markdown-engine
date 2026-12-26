@@ -71,6 +71,9 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
     public var documentId: String
     /// When `false` the editor renders read-only with no caret.
     public var isEditable: Bool
+    /// Begin on the first line when mounting or switching documents, after a heading
+    /// or list marker. This does not reset the caret when an open document is restyled.
+    public var startsWithCaretAtTop: Bool
     /// Optional paste hook. Return a Markdown image-embed string (e.g.
     /// `"![[my-image]]"`) to insert at the caret, or `nil` to fall through
     /// to the system's default plain-text paste.
@@ -176,6 +179,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         fontSize: CGFloat = 16,
         documentId: String = "default",
         isEditable: Bool = true,
+        startsWithCaretAtTop: Bool = false,
         onPasteImage: ((NSPasteboard) -> String?)? = nil,
         onLinkClick: ((String) -> Void)? = nil,
         onCaretRectChange: ((CGRect) -> Void)? = nil,
@@ -208,6 +212,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         self.fontSize = fontSize
         self.documentId = documentId
         self.isEditable = isEditable
+        self.startsWithCaretAtTop = startsWithCaretAtTop
         self.onPasteImage = onPasteImage
         self.onLinkClick = onLinkClick
         self.onCaretRectChange = onCaretRectChange
@@ -756,9 +761,11 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
             context.coordinator.rebuildTextStorageAndStyle(
                 textView,
                 from: text,
-                invalidateLayout: isNodeSwitch || rawSourceModeChanged
+                invalidateLayout: isNodeSwitch || rawSourceModeChanged,
+                startAtTop: startsWithCaretAtTop && (isNodeSwitch || !context.coordinator.hasLoadedDocument)
             )
         }
+        context.coordinator.hasLoadedDocument = true
         if let priorSelection, textView.usesViewportLayout,
            priorSelection == textView.selectedRange(),
            NativeTextViewCoordinator.sameSource(textView.string, text) {
