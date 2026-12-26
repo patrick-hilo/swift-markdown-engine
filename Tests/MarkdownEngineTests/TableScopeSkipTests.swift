@@ -78,4 +78,61 @@ struct TableScopeSkipTests {
         #expect(!touching.isEmpty)
         #expect(touching.contains { $0.attributes[.spellingState] as? Int == 0 })
     }
+
+    private func style(_ text: String, editCells: Bool, scopedRanges: [NSRange]? = nil) -> [StyledRange] {
+        _ = NSApplication.shared
+        var config = MarkdownEditorConfiguration.default
+        config.editsTableCells = editCells
+        let tokens = MarkdownTokenizer.parseTokensViaAST(in: text, registry: config.extensionRegistry)
+        let active = Set(tokens.indices.filter { tokens[$0].kind == .table })
+        return MarkdownStyler.styleAttributes(
+            text: text, fontName: "Helvetica", fontSize: 15, caretLocation: 8,
+            activeTokenIndices: active, precomputedTokens: tokens, scopedRanges: scopedRanges,
+            configuration: config
+        )
+    }
+
+    private func coloredRuns(_ styles: [StyledRange], in target: NSRange) -> [NSRange] {
+        styles.compactMap { range, attrs in
+            guard let color = attrs[.foregroundColor] as? NSColor, color != .clear,
+                  NSIntersectionRange(range, target).length > 0 else { return nil }
+            return range
+        }
+    }
+
+    @Test @MainActor func hiddenTableSourceDoesNotEmitThousandsOfRedundantLinkColors() throws {
+        let text = "| Name | Data |\n| --- | --- |\n" +
+            (1...500).map { "| [[Name \($0)]] | [text] |" }.joined(separator: "\n")
+        let table = try #require(tableRanges(in: text).first)
+        let styles = style(text, editCells: true, scopedRanges: [table])
+        #expect(styles.contains { $0.attributes[.tableLayout] != nil })
+        #expect(coloredRuns(styles, in: table).count == 0)
+        #expect(styles.count < 20)
+        let index = (text as NSString).range(of: "Name 500").location
+        let storage = NSMutableAttributedString(string: text)
+        TextStylingService.applyStyledRanges(styles, paragraphs: [table], baseAttributes: [:], to: storage)
+        #expect(storage.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor == .clear)
+    }
+
+    @Test @MainActor func keepBracketColorsOnBothSidesAndInRevealedTableSource() throws {
+        let table = "| Col | Value |\n| --- | --- |\n| [[Name]] | [test] |"
+        let text = "[before]\n\n" + table + "\n\n[after]\n\n" + table + "\n\n[unfinished"
+        let ns = text as NSString
+        let ranges = tableRanges(in: text)
+        #expect(ranges.count == 2)
+        for scopes in [[NSRange(location: 0, length: ns.length)], nil] {
+            let hidden = style(text, editCells: true, scopedRanges: scopes)
+            let shown = style(text, editCells: false, scopedRanges: scopes)
+            for range in ranges {
+                #expect(coloredRuns(hidden, in: range).count == 0)
+                #expect(!coloredRuns(shown, in: ns.range(of: "Name", options: [], range: range)).isEmpty)
+            }
+            for word in ["before", "after", "unfinished"] {
+                let target = ns.range(of: word)
+                let colors = coloredRuns(shown, in: target)
+                #expect(!colors.isEmpty)
+                #expect(coloredRuns(hidden, in: target) == colors)
+            }
+        }
+    }
 }

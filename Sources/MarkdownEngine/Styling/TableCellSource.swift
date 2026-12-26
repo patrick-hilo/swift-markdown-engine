@@ -85,7 +85,10 @@ struct TableSourceRow {
             let span = spans[column]
             let raw = line.substring(with: span)
             let content = raw.trimmingCharacters(in: .whitespaces)
-            let relative = content.isEmpty ? NSRange(location: span.length, length: 0) : (raw as NSString).range(of: content)
+            // Keep the existing padding around the first character. In particular,
+            // a new row has two spaces between the pipes. Leave one on each side.
+            let relative = content.isEmpty ? NSRange(location: (span.length + 1) / 2, length: 0)
+                                           : (raw as NSString).range(of: content)
             let range = NSRange(location: origin + span.location + relative.location, length: relative.length)
             return TableCellSource(range: range, text: content, prefix: "", suffix: "",
                                    requiresSpaceWhenEmpty: spans.count == 1 && span.length == relative.length,

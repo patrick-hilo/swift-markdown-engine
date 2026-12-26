@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Keep existing whitespace on both sides when editing a blank table cell. Skip incomplete-link colors only where a rendered table covers its source. In the ptype release test on a Mac Studio, inserting a character in a 1,000-row grid with wiki links took 10.1 ms through redraw, down from 18.3 ms.
+
 - Reuse the layout of untouched paragraphs after undoing inline formatting. Check both raw and visible text, preserve each wiki target and rebuild on ambiguous identifiers, changes in list structure or oversized selections.
 
 - Restore a single edited paragraph even when the caret stayed in a different part of the document. Check the surrounding text, the live link attributes and the settled selection before reusing layout. Include compact documents with at least 800 line breaks in viewport layout from the first staged pass.

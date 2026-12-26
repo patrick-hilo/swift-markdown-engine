@@ -246,6 +246,14 @@ enum MarkdownStyler {
             classified: classified
         )
 
+        // Only a successfully rendered grid hides its source. Its clear text
+        // color wins after all inline styles, so the bracket pass can omit
+        // those colors. Keep the final attribute order unchanged.
+        let tables = styleTables(ctx)
+        let hiddenTables = tables.compactMap { _, attrs -> NSRange? in
+            guard attrs[.tableLayout] != nil else { return nil }
+            return (attrs[.scrollableBlockFullRange] as? NSValue)?.rangeValue
+        }
         var result: [StyledRange] = []
         // AST-native styler handles everything but NSImage rendering (incl. the composition fixes).
         let astT0 = DispatchTime.now().uptimeNanoseconds
@@ -255,6 +263,7 @@ enum MarkdownStyler {
             scopedRanges: scopedRanges, precomputedBlocks: precomputedBlocks,
             footnoteExclusions: classified?.footnoteExclusions,
             references: classified?.references,
+            hiddenTables: hiddenTables,
             configuration: configuration
         )
         let astMs = Double(DispatchTime.now().uptimeNanoseconds - astT0) / 1_000_000
@@ -265,7 +274,7 @@ enum MarkdownStyler {
         result += styleImageEmbeds(ctx)
         result += styleImageLinks(ctx)
         let imgMs = Double(DispatchTime.now().uptimeNanoseconds - imgT0) / 1_000_000
-        result += styleTables(ctx)
+        result += tables
         result += styleDiagramBlocks(ctx)
         if configuration.rendersTableOfContents {
             result += styleContents(ctx, selection: selection ?? NSRange(location: caretLocation, length: 0))

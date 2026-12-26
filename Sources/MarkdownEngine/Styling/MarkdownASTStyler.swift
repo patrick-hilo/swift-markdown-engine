@@ -33,6 +33,7 @@ enum MarkdownASTStyler {
         precomputedBlocks: [Block]? = nil,
         footnoteExclusions: [NSRange]? = nil,
         references: ReferenceLinks? = nil,
+        hiddenTables: [NSRange] = [],
         configuration: MarkdownEditorConfiguration = .default
     ) -> [StyledRange] {
         let baseFont = NSFont(name: fontName, size: fontSize) ?? .systemFont(ofSize: fontSize)
@@ -95,7 +96,8 @@ enum MarkdownASTStyler {
         let reservedBrackets = RangeIndex(collectReservedBrackets(in: blocks, ctx: ctx))
         let linkRanges = RangeIndex(collectLinkRanges(in: blocks))
         styleAutoLinks(ctx: ctx, codeRanges: codeRanges, linkRanges: linkRanges, into: &attrs)
-        styleIncompleteLinkBrackets(ctx: ctx, codeRanges: codeRanges, reservedBrackets: reservedBrackets, into: &attrs)
+        styleIncompleteLinkBrackets(ctx: ctx, codeRanges: codeRanges, reservedBrackets: reservedBrackets,
+                                    hiddenTables: RangeIndex(hiddenTables), into: &attrs)
         return attrs
     }
 
@@ -152,19 +154,29 @@ enum MarkdownASTStyler {
 
         var isEmpty: Bool { ranges.isEmpty }
 
+        func covers(_ range: NSRange) -> Bool {
+            guard range.location != NSNotFound, range.length > 0, !ranges.isEmpty else { return false }
+            let count = starts(before: range.location + 1)
+            return count > 0 && endsUpTo[count - 1] >= NSMaxRange(range)
+        }
+
         func intersects(_ range: NSRange) -> Bool {
             guard range.length > 0 else { return false }
             // Every range that can intersect starts before `range` ends; among those, one
             // reaching past the start of `range` is an intersection, and the running maximum
             // says whether such a range exists.
+            let count = starts(before: NSMaxRange(range))
+            return count > 0 && endsUpTo[count - 1] > range.location
+        }
+
+        private func starts(before offset: Int) -> Int {
             var low = 0
             var high = ranges.count
             while low < high {
                 let middle = (low + high) / 2
-                if ranges[middle].location < NSMaxRange(range) { low = middle + 1 } else { high = middle }
+                if ranges[middle].location < offset { low = middle + 1 } else { high = middle }
             }
-            guard low > 0 else { return false }
-            return endsUpTo[low - 1] > range.location
+            return low
         }
     }
 
@@ -661,14 +673,19 @@ enum MarkdownASTStyler {
         }
     }
 
-    private static func styleIncompleteLinkBrackets(ctx: Ctx, codeRanges: RangeIndex, reservedBrackets: RangeIndex, into attrs: inout [StyledRange]) {
+    private static func styleIncompleteLinkBrackets(
+        ctx: Ctx, codeRanges: RangeIndex, reservedBrackets: RangeIndex,
+        hiddenTables: RangeIndex, into attrs: inout [StyledRange]
+    ) {
         // Every pattern starts with `\[`, so no `[` in the text ⇒ no match: skip
         // all 6 regex sweeps (the 78ms on hits=0 docs).
-        guard ctx.ns.range(of: "[").location != NSNotFound else { return }
+        let scans = hiddenTables.isEmpty ? ctx.scanRanges : ctx.scanRanges.filter { !hiddenTables.covers($0) }
+        guard !scans.isEmpty, ctx.ns.range(of: "[").location != NSNotFound else { return }
         let muted = ctx.theme.mutedText
         let faded = ctx.theme.incompleteLink.withAlphaComponent(ctx.config.link.incompleteLinkAlpha)
 
         func applyMatch(_ range: NSRange) {
+            guard !hiddenTables.covers(range) else { return }
             // One range per RUN of same-colored characters, not per character: a
             // single `[Design System]` used to emit 15 ranges, and the note in the
             // bug report reached 25,504 from this pass alone — every one of them a
@@ -699,7 +716,7 @@ enum MarkdownASTStyler {
         // would move that anchor and change what they catch, so they alone keep
         // scanning `ctx.scanRanges` whole.
         for entry in incompleteLinkPatterns where entry.anchorsToScanEnd {
-            for scan in ctx.scanRanges {
+            for scan in scans {
                 for m in entry.regex.matches(in: ctx.text, options: [], range: scan)
                     where !isInCode(m.range, codeRanges) && !isInCode(m.range, reservedBrackets) {
                     applyMatch(m.range)
@@ -711,9 +728,11 @@ enum MarkdownASTStyler {
         // already rules out crossing a line break — so narrowing them to the lines
         // that carry a `[` at all is safe; in a full restyle most lines do not.
         var bracketLines: [NSRange] = []
-        for scan in ctx.scanRanges {
+        for scan in scans {
             ctx.ns.enumerateSubstrings(in: scan, options: [.byParagraphs, .substringNotRequired]) { _, range, _, _ in
-                if ctx.ns.range(of: "[", options: [], range: range).location != NSNotFound { bracketLines.append(range) }
+                if !hiddenTables.covers(range), ctx.ns.range(of: "[", options: [], range: range).location != NSNotFound {
+                    bracketLines.append(range)
+                }
             }
         }
         for entry in incompleteLinkPatterns where !entry.anchorsToScanEnd {
