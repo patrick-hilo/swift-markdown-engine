@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Keep debug keystroke traces on the editor thread. A background parse could append to a shared note array while the editor was printing or resetting it. Release builds continue to omit tracing.
+
 - Hit-test task boxes in the pointer’s text fragment for both hover and click. Avoid measuring every checkbox to place a caret. Leave read-only and source views untouched.
 
 - Apply a selection of task statuses in one native edit. Preserve the selected items, inline identifiers and undo history. Avoid a blocking layout of every offscreen line for bulk task edits in scrolling editors.

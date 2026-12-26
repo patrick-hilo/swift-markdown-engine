@@ -18,7 +18,7 @@ import Foundation
 
 enum PerfTrace {
 #if DEBUG
-    static var enabled = ProcessInfo.processInfo.environment["MD_PERF"] != "0"
+    static let enabled = ProcessInfo.processInfo.environment["MD_PERF"] != "0"
     /// Opt-in for the sampled full-rebuild verifier asserts (wiki splice,
     /// backtick census, parse buffer). They run 3× O(doc) work synchronously
     /// on every 64th keystroke — periodic spikes that pollute the PERF
@@ -29,8 +29,11 @@ enum PerfTrace {
     static let verifyEnabled = false
 #endif
 
-    // All call sites run on the main thread (the coordinator + text view are
-    // main-actor), so plain static state is safe under the package's Swift 5 mode.
+    // A view opens a typing frame on main, but independent parsers can
+    // also emit notes on worker threads. Keep them out of the editor's
+    // arrays, even while a frame is open. Release builds skip this check.
+    private static var recordsFrame: Bool { enabled && Thread.isMainThread }
+
     private static var active = false
     private static var frameStart: UInt64 = 0
     private static var docLength = 0
@@ -53,7 +56,7 @@ enum PerfTrace {
     /// textDidChange attach to it. A frame left open by an edit that never
     /// reached textDidChange is considered stale after 1s and reset.
     static func begin(docLength len: Int) {
-        guard enabled else { return }
+        guard recordsFrame else { return }
         let now = DispatchTime.now().uptimeNanoseconds
         docLength = len
         if active, Double(now - frameStart) / 1_000_000 < 1_000 { return }
@@ -70,7 +73,7 @@ enum PerfTrace {
     /// per keystroke and would otherwise stay invisible in the frame.
     @discardableResult
     static func accumulate<T>(_ label: String, _ body: () -> T) -> T {
-        guard enabled, active else { return body() }
+        guard recordsFrame, active else { return body() }
         let t0 = nowMs()
         let result = body()
         let dt = nowMs() - t0
@@ -86,7 +89,7 @@ enum PerfTrace {
     /// Time one sequential top-level phase of the current frame.
     @discardableResult
     static func measure<T>(_ label: String, _ body: () -> T) -> T {
-        guard enabled, active else { return body() }
+        guard recordsFrame, active else { return body() }
         let t0 = nowMs()
         let result = body()
         phases.append((label, nowMs() - t0))
@@ -96,7 +99,7 @@ enum PerfTrace {
     /// Attach a free-form detail line (e.g. how many tables were re-rendered).
     /// The closure only runs when tracing is active, so it costs nothing when off.
     static func note(_ make: () -> String) {
-        guard enabled, active else { return }
+        guard recordsFrame, active else { return }
         notes.append(make())
     }
 
@@ -105,7 +108,7 @@ enum PerfTrace {
     /// the measured spans locate work the spans don't cover (AppKit edit
     /// application, layout, notification dispatch between our callbacks).
     static func checkpoint(_ label: String) {
-        guard enabled, active else { return }
+        guard recordsFrame, active else { return }
         phases.append(("@" + label, Double(DispatchTime.now().uptimeNanoseconds - frameStart) / 1_000_000))
     }
 
@@ -113,7 +116,7 @@ enum PerfTrace {
     /// `other` = total − Σ(phases + accumulated): time inside the frame that
     /// no span covers (AppKit edit processing, layout, unmeasured code).
     static func end() {
-        guard enabled, active else { return }
+        guard recordsFrame, active else { return }
         active = false
         let total = Double(DispatchTime.now().uptimeNanoseconds - frameStart) / 1_000_000
         var breakdown = phases.map { String(format: "%@=%.2f", $0.0, $0.1) }.joined(separator: " ")
