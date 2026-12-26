@@ -539,7 +539,8 @@ extension NativeTextViewCoordinator {
               Self.sameUnits(old, at: NSMaxRange(prior), new, at: NSMaxRange(line),
                              length: new.length - NSMaxRange(line)),
               let kind = RestoredLine.kind(before: old.substring(with: prior),
-                                           after: new.substring(with: line), isolated: isolated) else { return false }
+                                           after: new.substring(with: line), isolated: isolated,
+                                           caret: selection.length == 0 ? selection.location - start : nil) else { return false }
         parseGeneration &+= 1
         let parsed = parsedDocument(for: source)
         guard !parseState.frontMatterChanged, !parseState.footnoteContextChanged,

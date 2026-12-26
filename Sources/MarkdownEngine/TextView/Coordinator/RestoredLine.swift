@@ -3,7 +3,7 @@ import Foundation
 /// Checks the syntax that a single native undo can safely restyle in isolation.
 /// The caller proves that both surrounding spans and the visible text match.
 enum RestoredLine {
-    static func kind(before: String, after: String, isolated: Bool) -> BlockKind? {
+    static func kind(before: String, after: String, isolated: Bool, caret: Int?) -> BlockKind? {
         var old = before[...], new = after[...]
         func ending(_ body: inout Substring) -> Character? {
             body.last?.isNewline == true ? body.removeLast() : nil
@@ -35,7 +35,11 @@ enum RestoredLine {
             guard !BlockParser.isListItem(before), !BlockParser.isListItem(after) else { return nil }
             kind = .paragraph
         }
-        guard let a = preservedSpans(old), let b = preservedSpans(new), a == b else { return nil }
+        guard let a = spans(in: old), let b = spans(in: new), a.count == b.count else { return nil }
+        if a.elementsEqual(b, by: { $0.literal == $1.literal }) { return kind }
+        guard let caret, let pair = zip(a, b).first(where: { $0.literal != $1.literal }),
+              editedContent(of: pair, before: old, after: new,
+                            at: caret - after[..<new.startIndex].utf16.count) else { return nil }
         return kind
     }
 
@@ -46,13 +50,34 @@ enum RestoredLine {
               line[marker...].utf8.elementsEqual(heading.utf8) else { return false }
         let level = heading.prefix { $0 == "#" }.count
         let body = heading.dropFirst(level)
-        return level <= 6 && body.first == " " && preservedSpans(body.dropFirst()) != nil
+        return level <= 6 && body.first == " " && spans(in: body.dropFirst()) != nil
     }
 
-    // Only prose and emphasis may change. Use the same tokenizer as the
-    // renderer to keep the spelling and order of each link and code span,
-    // including Unicode sequences that compare equal as Swift strings.
-    private static func preservedSpans(_ body: Substring) -> [[UInt8]]? {
+    private typealias Span = (token: MarkdownToken, literal: [UInt8])
+
+    // If any span changed, allow just one run of plain typing at the
+    // restored caret. Verify every other UTF-16 unit, including the link
+    // destination, delimiters and the contents of all other spans.
+    private static func editedContent(of pair: (Span, Span), before: Substring,
+                                      after: Substring, at caret: Int) -> Bool {
+        let a = pair.0.token, b = pair.1.token
+        guard a.kind == b.kind, a.contentRange.location == b.contentRange.location else { return false }
+        let old = String(before) as NSString, new = String(after) as NSString
+        let delta = new.length - old.length
+        let start = caret - max(0, delta)
+        guard delta != 0, start >= a.contentRange.location,
+              start <= min(NSMaxRange(a.contentRange), NSMaxRange(b.contentRange)),
+              b.contentRange.length - a.contentRange.length == delta else { return false }
+        let (long, short) = delta > 0 ? (new, old) : (old, new)
+        let added = long.substring(with: NSRange(location: start, length: abs(delta)))
+        return added.allSatisfy { $0.isLetter || $0.isNumber || $0 == " " }
+            && NativeTextViewCoordinator.sameUnits(long, at: 0, short, at: 0, length: start)
+            && NativeTextViewCoordinator.sameUnits(long, at: start + abs(delta), short, at: start, length: short.length - start)
+    }
+
+    // Use the renderer's tokenizer. Compare bytes because Swift string
+    // equality can fold different Unicode spellings into one.
+    private static func spans(in body: Substring) -> [Span]? {
         guard body.first?.isLetter == true || body.first?.isNumber == true else { return nil }
         func ordinary(_ c: Character) -> Bool {
             c.isLetter || c.isNumber || " .,:;!?*_~-–—'’„“”".contains(c)
@@ -64,7 +89,7 @@ enum RestoredLine {
         let line = String(body)
         let text = line as NSString
         let tokens = MarkdownTokenizer.cachedBlockTokens(kind: .paragraph, sub: line)
-        var spans = [[UInt8]](), start = 0
+        var spans = [Span](), start = 0
         for token in tokens {
             switch token.kind {
             case .bold, .italic, .boldItalic: continue
@@ -77,7 +102,7 @@ enum RestoredLine {
             guard token.range.location >= start else { return nil }
             let gap = NSRange(location: start, length: token.range.location - start)
             guard text.substring(with: gap).allSatisfy(ordinary) else { return nil }
-            spans.append(Array(text.substring(with: token.range).utf8))
+            spans.append((token, Array(text.substring(with: token.range).utf8)))
             start = NSMaxRange(token.range)
         }
         return text.substring(from: start).allSatisfy(ordinary) ? spans : nil

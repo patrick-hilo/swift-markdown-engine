@@ -233,6 +233,42 @@ struct RestoredParagraphTests {
         }
     }
 
+    @Test func restoresTypingInsideOneLabelOrCodeSpanAtTheCaret() {
+        for prefix in ["Body text ", "## Überblick ", "- [ ] Prüfen "] {
+            for span in ["[Name](#target)", "`Name`", "[`Name`](https://example.invalid)", "[``Name``](url)"] {
+                let plain = prefix + span + " in [two](other)\n"
+                let start = (plain as NSString).range(of: "Name").location
+                for offset in [start, start + 2, start + 4] {
+                    let inserted = "Ö2"
+                    let replacement = (plain as NSString).replacingCharacters(
+                        in: NSRange(location: offset, length: 0), with: inserted)
+                    #expect(adopt(plain, replacement, selection: offset + 2, compareAttributes: true))
+                    #expect(adopt(replacement, plain, selection: offset, compareAttributes: true))
+                    #expect(!adopt(plain, replacement, selection: prefix.utf16.count - 1))
+                }
+            }
+        }
+    }
+
+    @Test func doesNotTreatOtherEditsAsNativeTypingInsideASpan() {
+        let line = "Text [Name](url) and `value`"
+        for (start, end) in [
+            ("url", "urlX"), ("Name", "Other"), ("Name", "Name*"),
+            ("Name", "**Name**"), ("Name", "[Name]"), ("value", "X`value"),
+            ("value", "Value"), ("value", "value\nx")
+        ] {
+            let changed = line.replacingOccurrences(of: start, with: end)
+            let at = (line as NSString).range(of: start).location
+            for offset in 0...end.utf16.count {
+                #expect(!adopt(line, changed, selection: at + offset))
+            }
+        }
+        #expect(!adopt("T [A](a) [B](b)", "T [AA](a) [B](B)", selection: 4))
+        #expect(!adopt("T [A][b]", "T [AX][b]", selection: 5))
+        #expect(!adopt("T ![A](b)", "T ![AX](b)", selection: 6))
+        #expect(!adopt("T [Café](c)", "T [Cafe\u{301}](c)", selection: 8))
+    }
+
     @Test func fallsBackForStructuralOrDistantChanges() {
         #expect(!adopt("A\n\nB\n", "A\n\nC\n", selection: 0))
         #expect(!adopt("A\n\nB\n", "C\n\nD\n", selection: 0))

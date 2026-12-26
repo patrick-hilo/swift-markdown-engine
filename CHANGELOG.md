@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- Restyle a restored heading, bullet, task or paragraph in place for isolated edits, including leading digits and text on either side of unchanged links and inline code. Rebuild on changes to link text, task markers or neighbouring blocks.
+- Restyle a restored heading, bullet, task or paragraph in place for isolated edits, including leading digits and text on either side of unchanged links and inline code. Verify a single insertion or deletion inside a label or code span against the restored caret. Rebuild on destination edits, task marker changes or edits across paragraphs.
 
 - Let editors opt in to starting on the first line, after list and heading markers. Style for that insertion point on the initial transfer and keep explicit navigation during staged loading.
 
