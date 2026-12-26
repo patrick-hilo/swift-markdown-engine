@@ -513,6 +513,27 @@ extension NativeTextViewCoordinator {
         return paragraphs
     }
 
+    /// Use the original single-line rule first. For a group of checkboxes
+    /// the text system has restored the display, including native undo state.
+    func adoptRestoredSource(_ source: String, in view: NativeTextView) -> Bool {
+        if adoptRestoredParagraph(source, in: view) { return true }
+        guard !configuration.rawSourceMode, !isWritingToolsActive, !stagedStylingActive,
+              view.commandCoordinator === self, view.isEditable, !view.hasMarkedText(),
+              Self.sameSource(lastSyncedText, lastComputedStorage),
+              let delta = RestoredTasks(before: lastSyncedText, after: source,
+                                        visible: view.string, links: wikiLinkMetadata) else { return false }
+        let selection = view.selectedRange()
+        guard selection.location != NSNotFound, NSMaxRange(selection) <= delta.display.length else { return false }
+        parseGeneration &+= 1
+        let parsed = parsedDocument(for: delta.display as String)
+        guard !parseState.frontMatterChanged, !parseState.footnoteContextChanged,
+              let restored = delta.affectedRanges(in: parsed.blocks),
+              let first = restored.first, let last = restored.last else { return false }
+        finishRestoration(source, display: delta.display, in: view, selection: selection, parsed: parsed,
+                          restored: restored, layout: NSUnionRange(first, last), taskCount: delta.ticks.count)
+        return true
+    }
+
     /// A native undo may change text storage without textDidChange. The
     /// host then publishes the restored source. When both sides already
     /// agree, rebuilding the view would wipe the attributes and layout of
@@ -553,7 +574,14 @@ extension NativeTextViewCoordinator {
         let widenQuote = kind == .blockquote && !RestoredLine.sameQuoteStructure(
             old.substring(with: prior), new.substring(with: line))
         let restored = widenQuote ? block.range : line
+        finishRestoration(source, display: new, in: view, selection: selection, parsed: parsed,
+                          restored: [restored], layout: line)
+        return true
+    }
 
+    private func finishRestoration(_ source: String, display new: NSString, in view: NativeTextView,
+                                   selection: NSRange, parsed: ParsedDocument,
+                                   restored: [NSRange], layout: NSRange, taskCount: Int = 0) {
         lastSyncedText = source
         lastComputedStorage = source
         // The next proposed edit is relative to the restored text. Keeping
@@ -565,18 +593,25 @@ extension NativeTextViewCoordinator {
         pendingBacktickWindow = nil
         pendingPreEditActiveTokenIndices = nil
         activeTokenIndices = activeTokenIndices(parsed: parsed, selection: selection, in: new, suppressed: !view.isEditable)
-        restyleTextView(view, paragraphCandidates: [restored], tokens: parsed.tokens,
-                        classified: parsed.classified, blocks: parsed.blocks, localEdit: true)
+        for group in TextStylingService.selectionStyleRegions(restored) {
+            restyleTextView(view, paragraphCandidates: group, tokens: parsed.tokens,
+                            classified: parsed.classified, blocks: parsed.blocks, localEdit: true)
+        }
         previousActiveTokenIndices = activeTokenIndices
         previousCaretLocation = selection.location
         previousSelectedRange = selection
         updateCodeBlockSelection(textView: view, parsed: parsed)
         if let scroll = view.enclosingScrollView {
-            view.ensureLayout(forCharacterRange: line)
+            if (taskCount >= 64 || restored.count > 1 && layout.length >= 12_000) && configuration.heightBehavior == .scrolls {
+                for edge in [layout.location, layout.upperBound - 1] {
+                    view.ensureLayout(forCharacterRange: new.paragraphRange(for: NSRange(location: edge, length: 0)))
+                }
+            } else {
+                view.ensureLayout(forCharacterRange: layout)
+            }
             view.recalcOverscroll(for: scroll, debugTag: "localUndo")
             (scroll as? ClampedScrollView)?.clampToInsets()
         }
-        return true
     }
 
     func restyleParagraphs(_ paragraphs: [NSRange], in textView: NSTextView) {

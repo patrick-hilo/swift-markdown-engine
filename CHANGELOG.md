@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Allow a host to append a row when Tab leaves the final table cell. The default still exits the table. Restore checkbox groups locally on native undo and redo when every changed marker, the displayed text and all hidden link identifiers agree.
+
 - Expose the link at the caret, the current definition range and a heading destination to editor commands. Separate inline addresses from titles for display and export. Refresh reference targets immediately when undo restores a different address of the same length. Support spaces in angle-wrapped destinations. Keep local paths out of web navigation in reference mode.
 
 - Keep debug keystroke traces on the editor thread. A background parse could append to a shared note array while the editor was printing or resetting it. Release builds continue to omit tracing.

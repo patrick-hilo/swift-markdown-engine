@@ -193,8 +193,8 @@ extension NativeTextView {
         return (table, target.row, target.column, target.source)
     }
 
-    /// Keep the native cell field and document undo history when tabbing. At
-    /// either end leave the table without inserting text or an extra row.
+    /// Tab moves across cells. At the final cell the host may append a row.
+    /// Shift-Tab at the start always leaves the table.
     func moveFromTableCell(_ field: TableCellEditor, backwards: Bool) {
         guard tableCellEditor === field else { return }
         if field.hasMarkedText() { field.unmarkText() }
@@ -209,6 +209,10 @@ extension NativeTextView {
             if let editor = tableCellEditor?.enclosingScrollView { scrollToVisible(editor.frame) }
             return
         }
+        if !backwards, next == columns * table.layout.rowCount,
+           let actions = window?.windowController as? any MarkdownTableActions,
+           let target = tableCommandTarget,
+           actions.handleTabAtEnd(of: target, in: self) { return }
         endTableCellEditing()
         let boundary = backwards ? table.range.location : NSMaxRange(table.range)
         setSelectedRange(NSRange(location: boundary, length: 0))

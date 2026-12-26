@@ -27,12 +27,20 @@ public enum TableMoveAxis: Sendable {
 /// host owns the source (including hidden data) and performs one undoable edit.
 /// A nil handler keeps the standard text selection behaviour at that edge.
 @MainActor public protocol MarkdownTableActions: AnyObject {
+    /// Handle forward Tab in the final cell, returning true when consumed.
+    /// The host may defer the command until the current cell edit has settled.
+    func handleTabAtEnd(of target: TableCommandTarget, in view: NSTextView) -> Bool
     /// Provide commands for the clicked cell without changing the selection.
     func tableMenu(for target: TableCommandTarget, in view: NSTextView) -> NSMenu?
     /// Capture the current document revision. The closure receives the
     /// final index once on drop. Row zero is always the fixed header.
     func beginTableMove(from target: TableCommandTarget, axis: TableMoveAxis,
                         in view: NSTextView) -> (@MainActor (_ destination: Int) -> Void)?
+}
+
+public extension MarkdownTableActions {
+    /// By default, Tab leaves the table after the last cell.
+    func handleTabAtEnd(of target: TableCommandTarget, in view: NSTextView) -> Bool { false }
 }
 
 extension NativeTextView: MarkdownTableEditing {
