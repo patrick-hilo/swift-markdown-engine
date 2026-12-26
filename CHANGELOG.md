@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Let an editor host handle bitmap-only PNG or TIFF pastes asynchronously. Preserve the existing handlers for text, rich content, files and private Markdown. Check clipboard types without requesting a bitmap while validating the menu.
+
 - Allow a host to append a row when Tab leaves the final table cell. The default still exits the table. Restore checkbox groups locally on native undo and redo when every changed marker, the displayed text and all hidden link identifiers agree.
 
 - Expose the link at the caret, the current definition range and a heading destination to editor commands. Separate inline addresses from titles for display and export. Refresh reference targets immediately when undo restores a different address of the same length. Support spaces in angle-wrapped destinations. Keep local paths out of web navigation in reference mode.

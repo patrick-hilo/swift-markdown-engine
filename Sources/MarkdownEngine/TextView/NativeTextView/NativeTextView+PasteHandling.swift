@@ -8,6 +8,13 @@
 
 import AppKit
 
+/// Hosts that need to save a document or encode an image asynchronously
+/// can accept a bitmap-only paste from the document's own text view.
+@MainActor public protocol MarkdownImagePasting: AnyObject {
+    /// Return true if the host took responsibility for this paste, including cancellation.
+    func pasteMarkdownImage(_ data: Data, in view: NSTextView) -> Bool
+}
+
 extension NativeTextView {
     private static let pastableTextExtensions: Set<String> = [
         "md", "markdown", "mdown", "mkd", "txt", "text"
@@ -34,6 +41,11 @@ extension NativeTextView {
             insertBlockEmbed(imageEmbed)
             return true
         }
+
+        if let host = window?.windowController as? any MarkdownImagePasting,
+           let type = Self.bitmapType(in: pasteboard), isEditable, !hasMarkedText(),
+           !selectionTouchesCode, let data = pasteboard.data(forType: type),
+           host.pasteMarkdownImage(data, in: self) { return true }
 
         // Our own copy: prefer the private raw-markdown flavor so an in-app
         // copy→paste round-trips byte-exact. The derived HTML flavor is lossy
@@ -153,10 +165,22 @@ extension NativeTextView {
         return result as String
     }
 
+    /// A rich selection, file or private Markdown can advertise an image
+    /// as a preview. Leave that transfer with its original handler.
+    static func bitmapType(in board: NSPasteboard) -> NSPasteboard.PasteboardType? {
+        guard let image = board.availableType(from: [.png, .tiff]),
+              board.availableType(from: [.string, .html, .rtf, .rtfd, .pdf, .fileURL, .URL,
+                                         MarkdownPasteboardWriter.markdownType]) == nil else { return nil }
+        return image
+    }
+
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
         if item.action == #selector(paste(_:)) {
             let pasteboard = NSPasteboard.general
-            if PasteboardImageReader.canPasteImage(from: pasteboard) { return true }
+            // Checking the Edit menu must not load a multi-megabyte TIFF.
+            if window?.windowController is any MarkdownImagePasting, onPasteImage == nil {
+                if Self.bitmapType(in: pasteboard) != nil { return isEditable }
+            } else if PasteboardImageReader.canPasteImage(from: pasteboard) { return true }
             if textFromPastedFileURL(pasteboard: pasteboard) != nil { return true }
         }
         return super.validateUserInterfaceItem(item)
