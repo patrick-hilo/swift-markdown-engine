@@ -235,11 +235,11 @@ final class DocumentParseState {
             )?.tokens
         }
         let resolvedTokens = newTokens ?? MarkdownTokenizer.fullTokens(blocks: resolvedBlocks, ns: ns, registry: registry, chars: newChars)
-        // The same proof excludes definition lines (which start with
-        // '['). Labels and destinations contain no absolute offsets.
+        // A word edit cannot touch a definition line, but it can move
+        // every definition after it. Keep their source ranges in step.
         let definitions: ReferenceLinks
         if !registry.referenceLinks || counts.definition == 0 { definitions = .empty }
-        else if plainWordEdit && !frontMatterChanged { definitions = previousReferences }
+        else if plainWordEdit, !frontMatterChanged, let diff { definitions = previousReferences.shiftingLines(after: diff) }
         else { definitions = ReferenceLinks.parse(in: ns, blocks: resolvedBlocks) }
         let tTokens = DispatchTime.now().uptimeNanoseconds
         PerfTrace.note {

@@ -123,11 +123,11 @@ extension NativeTextView: MarkdownLinkCommandAccess {
     /// Editing must not wrap a code sample or an existing link.
     public var canInsertLinkReference: Bool { isEditable && linkContext(at: selectedRange()).1 }
 
-    /// Lookup uses the current block offsets and the parser's first-definition rule.
+    /// The current parse knows the first definition and its source line.
     public func definitionAddress(for label: String) -> NSRange? {
         guard configuration.resolvesReferenceLinks, let coordinator = commandCoordinator else { return nil }
         let source = string, parsed = coordinator.parsedDocument(for: source)
-        return ReferenceLinks.destinationRange(for: label, in: source as NSString, blocks: parsed.blocks)
+        return parsed.classified.references.destinationRange(for: label, in: source as NSString)
     }
 
     /// Use exactly the same heading identifiers as link clicks and HTML export.

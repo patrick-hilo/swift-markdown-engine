@@ -160,6 +160,13 @@ enum MarkdownASTStyler {
             return count > 0 && endsUpTo[count - 1] >= NSMaxRange(range)
         }
 
+        func endCovering(_ position: Int) -> Int? {
+            guard position >= 0, position != NSNotFound else { return nil }
+            let count = starts(before: position + 1)
+            guard count > 0, endsUpTo[count - 1] > position else { return nil }
+            return endsUpTo[count - 1]
+        }
+
         func intersects(_ range: NSRange) -> Bool {
             guard range.length > 0 else { return false }
             // Every range that can intersect starts before `range` ends; among those, one
@@ -220,9 +227,12 @@ enum MarkdownASTStyler {
         return ranges
     }
 
-    /// The incomplete-link pass must not repaint task boxes or alert titles.
+    /// The incomplete-link pass must leave other bracketed syntax alone.
     private static func collectReservedBrackets(in blocks: [BlockNode], ctx: Ctx) -> [NSRange] {
-        var ranges: [NSRange] = []
+        // A resolved reference like [label][key] would otherwise match the
+        // incomplete-link pattern twice, hiding the link colour just applied.
+        var ranges = Array(ctx.styledLinks.ranges)
+        for line in ctx.references.lines where ctx.inScope(line) { ranges.append(line) }
         for block in blocks {
             if case .list(_, let items) = block {
                 for item in items where item.checkbox != nil { ranges.append(item.checkbox!) }
@@ -677,10 +687,24 @@ enum MarkdownASTStyler {
         ctx: Ctx, codeRanges: RangeIndex, reservedBrackets: RangeIndex,
         hiddenTables: RangeIndex, into attrs: inout [StyledRange]
     ) {
-        // Every pattern starts with `\[`, so no `[` in the text ⇒ no match: skip
-        // all 6 regex sweeps (the 78ms on hits=0 docs).
-        let scans = hiddenTables.isEmpty ? ctx.scanRanges : ctx.scanRanges.filter { !hiddenTables.covers($0) }
-        guard !scans.isEmpty, ctx.ns.range(of: "[").location != NSNotFound else { return }
+        // Every match starts with an opening bracket and must avoid code
+        // and reserved ranges. Skip whole scans only, preserving the original
+        // end anchor and paragraph boundaries whenever a candidate remains.
+        let scans = ctx.scanRanges.filter { scan in
+            guard !hiddenTables.covers(scan) else { return false }
+            var start = scan.location
+            let end = NSMaxRange(scan)
+            while start < end {
+                let remaining = NSRange(location: start, length: end - start)
+                let bracket = ctx.ns.range(of: "[", options: .literal, range: remaining).location
+                if bracket == NSNotFound { return false }
+                guard let next = codeRanges.endCovering(bracket) ?? reservedBrackets.endCovering(bracket)
+                else { return true }
+                start = next
+            }
+            return false
+        }
+        guard !scans.isEmpty else { return }
         let muted = ctx.theme.mutedText
         let faded = ctx.theme.incompleteLink.withAlphaComponent(ctx.config.link.incompleteLinkAlpha)
 
@@ -749,6 +773,12 @@ enum MarkdownASTStyler {
     /// Internal (not private) so per-construct styling can live in its own
     /// file — see `MarkdownASTStyler+Directives.swift`.
     struct Ctx {
+        /// Scoped to one style pass. Nested inline styles receive copies of
+        /// this context, so keep their resolved destinations together.
+        final class StyledLinks {
+            var ranges = Set<NSRange>()
+        }
+        let styledLinks = StyledLinks()
         let ns: NSString
         let fontName: String
         let baseFont: NSFont
@@ -1114,6 +1144,9 @@ enum MarkdownASTStyler {
         }
         let isActive = ctx.isActive(range)
         if let destination {
+            if ctx.config.resolvesReferenceLinks, textRange.length > 0 {
+                ctx.styledLinks.ranges.insert(range)
+            }
             let color = isActive ? ctx.theme.link.withAlphaComponent(ctx.config.link.activeLinkAlpha) : ctx.theme.link
             var value: [NSAttributedString.Key: Any] = [.foregroundColor: color]
             if !isActive { value[.underlineStyle] = NSUnderlineStyle.single.rawValue }
@@ -1187,8 +1220,8 @@ enum MarkdownASTStyler {
             case .ext(let node):
                 if !ctx.isActive(node.range) { shrink(node.markers, ctx: ctx, into: &attrs) }
                 shrinkInlineMarkers(node.children, ctx: ctx, into: &attrs)
-            case .link(let range, _, let urlRange, let markers, let children):
-                let resolved = !ReferenceLinks.isReference(markers, in: ctx.ns) || ctx.references.lookup(urlRange, in: ctx.ns).flatMap(EditorLinkDestination.init) != nil
+            case .link(let range, _, _, let markers, let children):
+                let resolved = !ReferenceLinks.isReference(markers, in: ctx.ns) || ctx.styledLinks.ranges.contains(range)
                 if resolved && !ctx.isActive(range) {
                     shrink(markers, ctx: ctx, into: &attrs)
                     if markers.count >= 4 {   // also hide the "(url)" run

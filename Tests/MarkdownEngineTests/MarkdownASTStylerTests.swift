@@ -18,6 +18,90 @@ struct MarkdownASTStylerTests {
     private var fontName: String { NSFont.systemFont(ofSize: 14).fontName }
 
     @MainActor
+    @Test("resolved reference labels keep their link colour next to incomplete links")
+    func referenceLabelsKeepLinkColour() {
+        _ = NSApplication.shared
+        var config = MarkdownEditorConfiguration.default
+        config.resolvesReferenceLinks = true
+        let text = """
+        📓 [Local][file] and [Web][] or [Section][part]. Then [Draft] and [Empty]().
+        [Unresolved][other]
+
+        [file]: <chapter one.md>
+        [Web]: https://example.invalid
+        [part]: #two
+        """
+        let ns = text as NSString
+        let position = { (word: String) in ns.range(of: word).location }
+        let faded = config.theme.incompleteLink.withAlphaComponent(config.link.incompleteLinkAlpha)
+        for caret in [-1, position("Local"), position("Section")] {
+            let attrs = MarkdownASTStyler.styleAttributes(
+                text: text, fontName: fontName, fontSize: base, caretLocation: caret, configuration: config
+            )
+            for word in ["Local", "Web", "Section"] {
+                let at = position(word)
+                let expected = at == caret ? config.theme.link.withAlphaComponent(config.link.activeLinkAlpha) : config.theme.link
+                #expect(color(in: attrs, at: at) == expected, "\(word) at \(caret)")
+            }
+            for word in ["Draft", "Empty", "Unresolved"] {
+                #expect(color(in: attrs, at: position(word)) == faded, "\(word) at \(caret)")
+            }
+        }
+    }
+
+    @MainActor
+    @Test("code brackets cannot suppress incomplete links in the same paragraph or the last line")
+    func incompleteLinksAfterCode() {
+        _ = NSApplication.shared
+        let config = MarkdownEditorConfiguration.default
+        let faded = config.theme.incompleteLink.withAlphaComponent(config.link.incompleteLinkAlpha)
+        for newline in ["\r\n", "\n"] {
+            let text = ["📖 " + String(repeating: "α", count: 60), "", "~~~", "values[slot]", "~~~", "",
+                        "inline `[code]` [First] [Next]() and [Wrap](unfinished",
+                        "", "last [Open"].joined(separator: newline)
+            let ns = text as NSString
+            let attrs = MarkdownASTStyler.styleAttributes(text: text, fontName: fontName, fontSize: base)
+            for word in ["First", "Next", "Open"] {
+                #expect(color(in: attrs, at: ns.range(of: word).location) == faded)
+            }
+            for word in ["slot", "code"] {
+                #expect(color(in: attrs, at: ns.range(of: word).location) != faded)
+            }
+        }
+    }
+
+    @MainActor
+    @Test("completed definitions do not look like unfinished references")
+    func completedDefinitionLabels() {
+        _ = NSApplication.shared
+        var config = MarkdownEditorConfiguration.default
+        config.resolvesReferenceLinks = true
+        let text = """
+        📓 [Here][target]
+
+        [target]: <another note.md> "Chapter"
+        [second]: #two
+        [third]:
+        [Not linked]
+
+        [No definition]
+        """
+        let ns = text as NSString
+        let faded = config.theme.incompleteLink.withAlphaComponent(config.link.incompleteLinkAlpha)
+        let attrs = MarkdownASTStyler.styleAttributes(
+            text: text, fontName: fontName, fontSize: base, configuration: config
+        )
+        for name in ["target", "second"] {
+            let at = ns.range(of: name, options: .backwards).location
+            #expect(color(in: attrs, at: at) != faded)
+        }
+        for name in ["third", "Not linked", "No definition"] {
+            let at = ns.range(of: name).location
+            #expect(color(in: attrs, at: at) == faded)
+        }
+    }
+
+    @MainActor
     @Test("a task item keeps its box with list helpers off (#1031)")
     func taskCheckboxSurvivesHelpersOff() {
         _ = NSApplication.shared

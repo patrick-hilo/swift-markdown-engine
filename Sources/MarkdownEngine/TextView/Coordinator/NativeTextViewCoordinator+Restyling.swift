@@ -369,7 +369,7 @@ extension NativeTextViewCoordinator {
         let definitions = parseState.currentReferences
         // A definition can change a link far outside the edited paragraph.
         // Look up current positions after the text storage finishes its edit.
-        if let previous = cachedParsedDocument, previous.classified.references != definitions,
+        if let previous = cachedParsedDocument, !previous.classified.references.hasSameTargets(as: definitions),
            !pendingReferenceRefresh {
             pendingReferenceRefresh = true
             DispatchQueue.main.async { [weak self] in

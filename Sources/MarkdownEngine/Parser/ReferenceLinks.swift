@@ -3,22 +3,19 @@ import Foundation
 /// Definitions are data, never inlined into the editor source. Link nodes
 /// retain local UTF-16 ranges, even when their definition is in another block.
 struct ReferenceLinks: Equatable {
-    private var values: [String: String] = [:]
+    private struct Definition: Equatable {
+        let address: String
+        let lineIndex: Int
+    }
+    private var values: [String: Definition] = [:]
+    private(set) var lines: [NSRange] = []
     static let empty = ReferenceLinks()
 
     static func parse(in text: NSString, blocks: [Block]) -> ReferenceLinks {
         var result = ReferenceLinks()
-        visit(in: text, blocks: blocks) { key, target, _ in
-            if result.values[key] == nil { result.values[key] = target }
-            return false
-        }
-        return result
-    }
-
-    private static func visit(in text: NSString, blocks: [Block], _ body: (String, String, NSRange) -> Bool) {
         // Gate the expensive part. The ordinary document, even with many
         // inline links and no definitions, needs no substring allocations.
-        guard text.range(of: "]:", options: .literal).location != NSNotFound else { return }
+        guard text.range(of: "]:", options: .literal).location != NSNotFound else { return result }
         for block in blocks where block.kind == .paragraph {
             let range = block.range
             guard range.length >= 5, NSMaxRange(range) <= text.length else { continue }
@@ -32,12 +29,30 @@ struct ReferenceLinks: Equatable {
                 guard let (key, target) = definition(line) else { break }
                 offset += content[cursor..<line.startIndex].utf16.count
                 let extent = NSRange(location: offset, length: line.utf16.count)
-                if body(key, target, extent) { return }
+                // Retain every definition for styling. Only the first one
+                // supplies a destination, including when labels differ in case.
+                if result.values[key] == nil {
+                    result.values[key] = Definition(address: target, lineIndex: result.lines.count)
+                }
+                result.lines.append(extent)
                 cursor = line.endIndex
                 offset += extent.length
             }
         }
+        return result
     }
+
+    /// The caller has proved that the edit cannot touch a definition.
+    /// Both the caret and the cached lines use UTF-16 offsets.
+    func shiftingLines(after diff: BufferDiff) -> Self {
+        guard diff.delta != 0, let last = lines.last, last.location > diff.changeStart else { return self }
+        var copy = self
+        copy.lines = FootnoteContext.shifted(lines, diff: diff)
+        return copy
+    }
+
+    /// Moving a definition must not force a redraw of every linked paragraph.
+    func hasSameTargets(as other: Self) -> Bool { values == other.values }
 
     private static func key(_ text: String) -> String {
         text.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
@@ -91,24 +106,24 @@ struct ReferenceLinks: Equatable {
         return address(raw).map(String.init) ?? raw
     }
 
-    /// A target range belongs to the current source, not a cached value map.
-    /// Search only on an explicit edit command. Moving paragraphs or adding
-    /// emoji may change the offset without changing the address.
-    static func destinationRange(for label: String, in text: NSString, blocks: [Block]) -> NSRange? {
-        let wanted = key(label)
-        guard !wanted.isEmpty else { return nil }
-        var result: NSRange?
-        visit(in: text, blocks: blocks) { name, address, line in
-            guard name == wanted else { return false }
-            let start = text.range(of: "]:", options: .literal, range: line)
-            guard start.location != NSNotFound else { return false }
-            let value = text.range(of: address, options: .literal, range: NSRange(
-                location: start.upperBound, length: line.upperBound - start.upperBound))
-            guard value.location != NSNotFound else { return false }
-            result = value
-            return true
-        }
-        return result
+    /// Recheck the indexed line before selecting the destination. Never
+    /// return offsets into unrelated text if the view has already changed.
+    func destinationRange(for label: String, in text: NSString) -> NSRange? {
+        let wanted = Self.key(label)
+        guard let entry = values[wanted] else { return nil }
+        let line = lines[entry.lineIndex]
+        guard NSMaxRange(line) <= text.length else { return nil }
+        var startOfLine = 0, endOfContent = 0
+        text.getLineStart(&startOfLine, end: nil, contentsEnd: &endOfContent,
+                          for: NSRange(location: line.location, length: 0))
+        guard startOfLine == line.location, endOfContent == NSMaxRange(line),
+              let (name, address) = Self.definition(text.substring(with: line)[...]),
+              name == wanted, address.utf8.elementsEqual(entry.address.utf8) else { return nil }
+        let start = text.range(of: "]:", options: .literal, range: line)
+        guard start.location != NSNotFound else { return nil }
+        let value = text.range(of: address, options: .literal, range: NSRange(
+            location: start.upperBound, length: line.upperBound - start.upperBound))
+        return value.location == NSNotFound ? nil : value
     }
 
     static func isDefinitionBlock(_ content: String) -> Bool {
@@ -122,7 +137,7 @@ struct ReferenceLinks: Equatable {
     }
 
     func lookup(_ range: NSRange, in text: NSString) -> String? {
-        values[Self.key(text.substring(with: range))]
+        values[Self.key(text.substring(with: range))]?.address
     }
 
     func editorURL(_ range: NSRange, in text: NSString) -> URL? {
