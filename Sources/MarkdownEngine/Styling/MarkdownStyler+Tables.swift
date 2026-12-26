@@ -211,6 +211,23 @@ extension MarkdownStyler {
         return (layout, true)
     }
 
+    // TextKit may return a non-contiguous NSString even for one table.
+    // Re-reading it for rows, hashes, math and the layout key would convert
+    // the same UTF-16 runs each time. Copy only the table, once. Keep the
+    // temporary UTF-16 buffer at or below 2 MiB even for very large documents.
+    static func tableSource(in text: NSString, range: NSRange) -> String {
+        guard range.length >= 4096 else { return text.substring(with: range) }
+        guard range.length <= 1_048_576 else {
+            var source = text.substring(with: range)
+            source.makeContiguousUTF8()
+            return source
+        }
+        return withUnsafeTemporaryAllocation(of: unichar.self, capacity: range.length) { units in
+            text.getCharacters(units.baseAddress!, range: range)
+            return String(decoding: units, as: UTF16.self)
+        }
+    }
+
     static func styleTables(_ ctx: StylingContext) -> [StyledRange] {
         let tableIndexed = ctx.tableIndexed
         let scope = ctx.scoped(tableIndexed)
@@ -249,7 +266,7 @@ extension MarkdownStyler {
             }
             // Tokenizer already drops tables overlapping fenced code, so no re-check here.
             let metaT0 = DispatchTime.now().uptimeNanoseconds
-            let source = ctx.nsText.substring(with: token.range)
+            let source = tableSource(in: ctx.nsText, range: token.range)
             let meta = tableMeta(for: source)
             metaNanos &+= DispatchTime.now().uptimeNanoseconds - metaT0
             guard let parsed = meta.parsed else { continue }

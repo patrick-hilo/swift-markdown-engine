@@ -482,6 +482,19 @@ struct TableTextDrawingTests {
         #expect(again.bodyCells[78][1].string.utf8.elementsEqual("Café".utf8))
     }
 
+    @Test(arguments: [4_095, 4_096, 4_097, 1_048_576, 1_048_577])
+    func tableSlicePreservesUTF16PositionsAndOriginalBytes(length: Int) {
+        let prefix = "🇩🇪 前\n\n"
+        let head = "| A | B |\r\n|---|---|\r\n| Café | Cafe\u{301} |\r\n| "
+        let end = " | 👨‍👧‍👦 \\| 𐐷 |"
+        let expected = head + String(repeating: "a", count: length - head.utf16.count - end.utf16.count) + end
+        let text = NSMutableString(string: prefix + expected + "\n\n🇳🇱 終")
+        let range = NSRange(location: prefix.utf16.count, length: length)
+        let slice = MarkdownStyler.tableSource(in: text, range: range)
+        text.replaceCharacters(in: range, with: "| changed |")
+        #expect(slice.utf8.elementsEqual(expected.utf8))
+    }
+
     @Test func tableIdentifiersDistinguishTheSourceBytesAndTheOccurrence() {
         let source = "| Café |"
         let first = MarkdownStyler.stableTableSourceID(for: source, occurrenceIndex: 0)
