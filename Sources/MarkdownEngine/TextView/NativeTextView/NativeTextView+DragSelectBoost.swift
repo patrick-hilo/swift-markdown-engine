@@ -13,6 +13,7 @@ import AppKit
 extension NativeTextView {
     override func mouseDown(with event: NSEvent) {
         if configuration.rendersTableOfContents, followContentsItem(event) { return }
+        if event.modifierFlags.contains(.command), followDocumentLink(event) { return }
         // Was the click point on a link? Captured before super.mouseDown, which
         // may park the caret elsewhere. Used to rescue a dropped link click.
         let clickPointOnLink: Bool = {

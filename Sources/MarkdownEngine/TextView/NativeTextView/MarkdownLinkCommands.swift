@@ -53,9 +53,9 @@ public struct MarkdownLinkSelection: Equatable, Sendable {
 }
 
 extension NativeTextView: MarkdownLinkCommandAccess {
-    private func linkContext() -> (MarkdownLinkSelection?, Bool) {
+    private func linkContext(at selection: NSRange) -> (MarkdownLinkSelection?, Bool) {
         guard configuration.resolvesReferenceLinks, let coordinator = commandCoordinator else { return (nil, false) }
-        let source = string, text = source as NSString, selection = selectedRange()
+        let source = string, text = source as NSString
         guard selection.location >= 0, selection.location <= text.length, selection.length >= 0,
               selection.length <= text.length - selection.location else { return (nil, false) }
         let parsed = coordinator.parsedDocument(for: source)
@@ -108,11 +108,20 @@ extension NativeTextView: MarkdownLinkCommandAccess {
         return (nil, true)
     }
 
+    /// A laid-out line can outlive a change to the link or its definition.
+    /// Check the current token on command-click without moving the caret.
+    func documentLink(at point: CGPoint, matching displayed: String) -> MarkdownDocumentLink? {
+        let insertion = NSRange(location: characterIndexForInsertion(at: point), length: 0)
+        guard let address = linkContext(at: insertion).0?.address,
+              address.utf8.elementsEqual(displayed.utf8) else { return nil }
+        return MarkdownDocumentLink(address)
+    }
+
     /// The selected link, even while the text system reveals its source.
-    public var selectedMarkdownLink: MarkdownLinkSelection? { linkContext().0 }
+    public var selectedMarkdownLink: MarkdownLinkSelection? { linkContext(at: selectedRange()).0 }
 
     /// Editing must not wrap a code sample or an existing link.
-    public var canInsertLinkReference: Bool { isEditable && linkContext().1 }
+    public var canInsertLinkReference: Bool { isEditable && linkContext(at: selectedRange()).1 }
 
     /// Lookup uses the current block offsets and the parser's first-definition rule.
     public func definitionAddress(for label: String) -> NSRange? {

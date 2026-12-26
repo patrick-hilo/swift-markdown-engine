@@ -1096,9 +1096,9 @@ enum MarkdownASTStyler {
         children: [InlineNode], font: NSFont, ctx: Ctx, into attrs: inout [StyledRange]
     ) {
         attrs.append((range, [.spellingState: 0]))
-        let destination: URL?
+        let destination: EditorLinkDestination?
         if ReferenceLinks.isReference(markers, in: ctx.ns) {
-            destination = ctx.references.editorURL(urlRange, in: ctx.ns)
+            destination = ctx.references.lookup(urlRange, in: ctx.ns).flatMap(EditorLinkDestination.init)
             guard destination != nil else {
                 styleInlines(children, font: font, ctx: ctx, into: &attrs)
                 return
@@ -1106,25 +1106,24 @@ enum MarkdownASTStyler {
         } else {
             var raw = ReferenceLinks.inlineDestination(ctx.ns.substring(with: urlRange))
             if ctx.config.resolvesReferenceLinks {
-                destination = ReferenceLinks.openableURL(raw)
+                destination = EditorLinkDestination(raw)
             } else {
                 if !raw.contains("://") { raw = "https://" + raw }
-                destination = URL(string: raw)
+                destination = URL(string: raw).map(EditorLinkDestination.standard)
             }
         }
         let isActive = ctx.isActive(range)
-        if let url = destination {
-            if isActive {
-                attrs.append((textRange, [
-                    .foregroundColor: ctx.theme.link.withAlphaComponent(ctx.config.link.activeLinkAlpha),
-                ]))
-            } else {
-                attrs.append((textRange, [
-                    .link: url,
-                    .underlineStyle: NSUnderlineStyle.single.rawValue,
-                    .foregroundColor: ctx.theme.link,
-                ]))
+        if let destination {
+            let color = isActive ? ctx.theme.link.withAlphaComponent(ctx.config.link.activeLinkAlpha) : ctx.theme.link
+            var value: [NSAttributedString.Key: Any] = [.foregroundColor: color]
+            if !isActive { value[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+            switch destination {
+            case .standard(let url):
+                if !isActive { value[.link] = url }
+            case .document(let address):
+                value[.markdownDocumentAddress] = address
             }
+            attrs.append((textRange, value))
         }
         for marker in markers { attrs.append((marker, [.foregroundColor: ctx.theme.mutedText])) }
         // The target is syntax, revealed with its brackets and muted like them —
@@ -1189,7 +1188,7 @@ enum MarkdownASTStyler {
                 if !ctx.isActive(node.range) { shrink(node.markers, ctx: ctx, into: &attrs) }
                 shrinkInlineMarkers(node.children, ctx: ctx, into: &attrs)
             case .link(let range, _, let urlRange, let markers, let children):
-                let resolved = !ReferenceLinks.isReference(markers, in: ctx.ns) || ctx.references.editorURL(urlRange, in: ctx.ns) != nil
+                let resolved = !ReferenceLinks.isReference(markers, in: ctx.ns) || ctx.references.lookup(urlRange, in: ctx.ns).flatMap(EditorLinkDestination.init) != nil
                 if resolved && !ctx.isActive(range) {
                     shrink(markers, ctx: ctx, into: &attrs)
                     if markers.count >= 4 {   // also hide the "(url)" run

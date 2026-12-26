@@ -98,6 +98,21 @@ extension NativeTextView {
         return taskCheckboxHit(at: containerPoint) != nil
     }
 
+    /// Only Command-click follows a path. Ordinary clicks keep editing the
+    /// label. Do not hand a local path to AppKit's URL opener.
+    func followDocumentLink(_ event: NSEvent) -> Bool {
+        guard event.type == .leftMouseDown, event.clickCount == 1,
+              event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+              configuration.resolvesReferenceLinks, !configuration.rawSourceMode, !hasMarkedText(),
+              let window, window === event.window, let host = window.windowController as? any MarkdownDocumentLinkHost
+        else { return false }
+        let point = convert(event.locationInWindow, from: nil)
+        guard visibleRect.contains(point), !isInCursorExclusionZone(event),
+              let address = attributes(at: point)?[.markdownDocumentAddress] as? String,
+              let link = documentLink(at: point, matching: address) else { return false }
+        return host.openMarkdownDocument(link, from: self)
+    }
+
     /// True when a clickable `.link` attribute exists under the given point
     /// (view coordinates). `.link` is what drives `clickedOnLink`, so this
     /// matches exactly what is clickable.
