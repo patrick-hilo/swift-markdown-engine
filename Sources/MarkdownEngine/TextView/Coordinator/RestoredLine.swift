@@ -35,7 +35,7 @@ enum RestoredLine {
             guard !BlockParser.isListItem(before), !BlockParser.isListItem(after) else { return nil }
             kind = .paragraph
         }
-        guard let a = literalTail(old), let b = literalTail(new), a.utf8.elementsEqual(b.utf8) else { return nil }
+        guard let a = preservedSpans(old), let b = preservedSpans(new), a == b else { return nil }
         return kind
     }
 
@@ -46,24 +46,40 @@ enum RestoredLine {
               line[marker...].utf8.elementsEqual(heading.utf8) else { return false }
         let level = heading.prefix { $0 == "#" }.count
         let body = heading.dropFirst(level)
-        return level <= 6 && body.first == " " && literalTail(body.dropFirst()) != nil
+        return level <= 6 && body.first == " " && preservedSpans(body.dropFirst()) != nil
     }
 
-    // Emphasis stays inside this line. Any link or inline code after it
-    // must keep its exact spelling, including the rest of the line.
-    private static func literalTail(_ body: Substring) -> Substring? {
+    // Only prose and emphasis may change. Use the same tokenizer as the
+    // renderer to keep the spelling and order of each link and code span,
+    // including Unicode sequences that compare equal as Swift strings.
+    private static func preservedSpans(_ body: Substring) -> [[UInt8]]? {
         guard body.first?.isLetter == true || body.first?.isNumber == true else { return nil }
-        let plain = body.prefix { $0.isLetter || $0.isNumber || " .,:;!?*_~".contains($0) }
-        let tail = body[plain.endIndex...]
-        guard !tail.isEmpty else { return tail }
-        guard plain.last == " ", !tail.contains("[["), !tail.contains("[^"),
-              !tail.contains("!["), !tail.contains("```"), !tail.contains("|") else { return nil }
-        if tail.first == "[" {
-            guard let close = tail.firstIndex(of: "]"), tail[close...].hasPrefix("]("),
-                  tail[close...].contains(")") else { return nil }
-        } else {
-            guard tail.first == "`", tail.dropFirst().contains("`") else { return nil }
+        func ordinary(_ c: Character) -> Bool {
+            c.isLetter || c.isNumber || " .,:;!?*_~-–—'’„“”".contains(c)
         }
-        return tail
+        if body.allSatisfy(ordinary) { return [] }
+        guard !body.contains("[["), !body.contains("[^"), !body.contains("!["),
+              !body.contains("```"), !body.contains("|") else { return nil }
+
+        let line = String(body)
+        let text = line as NSString
+        let tokens = MarkdownTokenizer.cachedBlockTokens(kind: .paragraph, sub: line)
+        var spans = [[UInt8]](), start = 0
+        for token in tokens {
+            switch token.kind {
+            case .bold, .italic, .boldItalic: continue
+            case .link:
+                guard !ReferenceLinks.isReference(token.markerRanges, in: text) else { return nil }
+            case .inlineCode: break
+            default: return nil
+            }
+            if NSMaxRange(token.range) <= start { continue } // Code inside an already covered link.
+            guard token.range.location >= start else { return nil }
+            let gap = NSRange(location: start, length: token.range.location - start)
+            guard text.substring(with: gap).allSatisfy(ordinary) else { return nil }
+            spans.append(Array(text.substring(with: token.range).utf8))
+            start = NSMaxRange(token.range)
+        }
+        return text.substring(from: start).allSatisfy(ordinary) ? spans : nil
     }
 }

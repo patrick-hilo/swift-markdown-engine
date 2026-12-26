@@ -211,6 +211,28 @@ struct RestoredParagraphTests {
         }
     }
 
+    @Test func editsProseOnEitherSideOfUnchangedLinksAndCode() {
+        let source = "Absatz mit **Text**, [Link](https://example.invalid), und `code`.\n"
+        for (insertion, changed) in [
+            ("[Link]", "2026[Link]"), ("und", "und neuer Text"), ("und", "und im Frühsommer"),
+            ("`code`.", "`code` am Ende."), ("**Text**", "**Text** für eine E-Mail")
+        ] {
+            let other = source.replacingOccurrences(of: insertion, with: changed)
+            #expect(adopt(source, other, selection: 2, compareAttributes: true))
+            #expect(adopt(other, source, selection: 2, compareAttributes: true))
+        }
+        for (a, b) in [
+            ("T [A](x) [B](y)", "T [B](y) [A](x)"),
+            ("T [A](x) `C`", "T [A](x) `c`"),
+            ("T [A](x) `C`", "T [A](x) `C` `C`"),
+            ("T A [[id]]", "T B [[id]]"), ("T [Ref][id]", "Tok [Ref][id]"),
+            ("T ![A](x)", "Tab ![A](x)"), ("T [^a]", "Tab [^a]"),
+            ("T `Open", "Tab `Open"), ("T ```A```", "Tab ```A```")
+        ] {
+            #expect(!adopt(a, b, selection: 1))
+        }
+    }
+
     @Test func fallsBackForStructuralOrDistantChanges() {
         #expect(!adopt("A\n\nB\n", "A\n\nC\n", selection: 0))
         #expect(!adopt("A\n\nB\n", "C\n\nD\n", selection: 0))
