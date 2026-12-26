@@ -132,7 +132,9 @@ struct ReferenceLinks: Equatable {
     /// Keep a relative document path distinct from a network address.
     /// The host may have its own file navigation, so do not manufacture a URL.
     static func openableURL(_ target: String) -> URL? {
-        guard !target.isEmpty, !target.contains("\\"),
+        // A fragment starts with #. Every allowed URL scheme contains a colon.
+        guard target.utf8.first == UInt8(ascii: "#") || target.utf8.contains(UInt8(ascii: ":")),
+              !target.contains("\\"),
               !target.utf8.contains(where: { $0 < 32 || $0 == 127 }),
               let url = URL(string: target), url.user == nil, url.password == nil else { return nil }
         if target.hasPrefix("#") { return target.utf16.count > 1 ? url : nil }

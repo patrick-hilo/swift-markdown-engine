@@ -13,6 +13,10 @@ struct MarkdownDocumentLinkTests {
         #expect(MarkdownDocumentLink("📄/👩🏽‍💻.md")?.components == ["📄","👩🏽‍💻.md"])
         #expect(MarkdownDocumentLink("../eins.md")?.components == ["..", "eins.md"])
         #expect(ReferenceLinks.openableURL("../eins.md") == nil)
+        #expect(MarkdownDocumentLink("Hilfe/A%2emD")?.components == ["Hilfe", "A.mD"])
+        #expect(MarkdownDocumentLink("Hilfe/\u{0301}A.md#\u{0301}Ü")?.components == ["Hilfe", "\u{0301}A.md"])
+        #expect(MarkdownDocumentLink("Hilfe/\u{0301}A.md#\u{0301}Ü")?.fragment == "\u{0301}Ü")
+        #expect(MarkdownDocumentLink("Ü.md#Text:Absatz")?.fragment == "Text:Absatz")
     }
 
     @Test(arguments: [
@@ -20,6 +24,8 @@ struct MarkdownDocumentLinkTests {
         "file%3Apath.md", "mailto:a.md", "smb://test/x.md", "https://example.org/a.md",
         "bad%.md", "a%00.md", "a%7F.md", "a%0Ab.md", "%5cwindows.md", "a\\b.md",
         "folder%2Fout.md", "%2Ftmp%2Fout.md", "a.md?query=x.md", "a.txt", "a.md.zip",
+        ".md", "..md", "a.md/.", "a.md/%2e", "x%85.md", "X\u{2028}.md", "bad%3Apath.md",
+        "a.md?\u{0301}next.md", "a.md#%C2%85", "a.md#%E2%80%A9", "a%5c.md", "a.md/#part",
         "a.command", "README.md/", "a.md#%0a", "a.md#bad%", "x%FF.md"
     ])
     func malformedOrUnrelatedTargetsCannotBecomeDocumentLinks(_ address: String) {
