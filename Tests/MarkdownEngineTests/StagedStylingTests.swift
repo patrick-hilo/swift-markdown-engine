@@ -176,6 +176,45 @@ struct StagedStylingTests {
         #expect(view.string == text)
     }
 
+    @Test func scrollingToTheLowerStopKeepsTheWritingMarginWhenTheEstimateGrows() async throws {
+        let (coordinator, view, scroll) = makeEditor()
+        view.configuration.usesViewportLayoutForLargeDocuments = true
+        coordinator.configuration = view.configuration
+        let text = String(repeating: "Ordinary text in the body.\n\n", count: 2_500) + "End."
+        coordinator.rebuildTextStorageAndStyle(view, from: text, startAtTop: true)
+        view.recalcOverscroll(for: scroll, debugTag: "open")
+        await pump(coordinator)
+        try #require(view.usesViewportLayout)
+        let clip = scroll.contentView
+        let document = try #require(scroll.documentView)
+        let selection = view.selectedRange()
+        let knownEnd = try #require(view.viewportEndHeight())
+        // Simulate a low estimate just before a drag to the end of the track.
+        view.updateViewportHeight(knownEnd / 2, in: scroll)
+        let previous = document.bounds.maxY
+        clip.scroll(to: CGPoint(x: 0, y: previous - clip.bounds.height))
+        scroll.reflectScrolledClipView(clip)
+        try #require(abs(clip.bounds.maxY - previous) < 1)
+        func settle() async {
+            view.scheduleViewportHeightUpdate()
+            let deadline = Date().addingTimeInterval(2)
+            while view.viewportHeightUpdateScheduled, Date() < deadline {
+                try? await Task.sleep(for: .milliseconds(2))
+            }
+            #expect(!view.viewportHeightUpdateScheduled)
+        }
+        await settle()
+        #expect(document.bounds.maxY > previous + clip.bounds.height)
+        #expect(abs(clip.bounds.maxY - document.bounds.maxY) < 1)
+        #expect(view.selectedRange() == selection)
+        // Moving away on the following drag must not reapply the lower stop.
+        clip.scroll(to: CGPoint(x: 0, y: clip.bounds.minY - 2 * clip.bounds.height))
+        scroll.reflectScrolledClipView(clip)
+        await settle()
+        #expect(document.bounds.maxY - clip.bounds.maxY > clip.bounds.height)
+        #expect(view.selectedRange() == selection)
+    }
+
     @Test func targetingTheBeginningOnceDoesNotOverrideExplicitNavigation() async throws {
         let (coordinator, view, scroll) = makeEditor()
         let text = "Document\n\n" + String(repeating: "Further paragraphs.\n\n", count: 4_000) + "Target"

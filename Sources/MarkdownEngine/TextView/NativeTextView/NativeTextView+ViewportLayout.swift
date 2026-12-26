@@ -129,6 +129,14 @@ extension NativeTextView: MarkdownViewportLayout {
             let fraction = clip.bounds.minY / extent
             if extent - clip.bounds.minY < 1 {
                 self.scrollRangeToVisible(NSRange(location: length, length: 0))
+                // A gesture at the lower stop asks for the bottom, including
+                // the writing margin. Revealing the last line can grow the
+                // estimated height and leave the knob above that stop.
+                let bottom = (scroll.documentView?.bounds.maxY ?? self.frame.maxY) - clip.bounds.height
+                if bottom > clip.bounds.minY + 0.5 {
+                    clip.scroll(to: CGPoint(x: clip.bounds.minX, y: bottom))
+                    scroll.reflectScrolledClipView(clip)
+                }
             } else {
                 let y = clip.bounds.minY
                 let bigJump = abs(y - self.lastViewportOrigin) > 4 * clip.bounds.height

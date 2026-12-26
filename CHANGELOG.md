@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Open long documents faster. Skip inline scanning only when no built-in or registered delimiter can start a token. Reuse exact short UTF-16 blocks within a single parse when footnote exclusions allow it.
 
+- Keep the scrollbar at its lower stop when revealing the last line increases the estimated document height. Preserve the writing margin and leave the selection untouched.
+
 - Keep jumps after a local undo bounded in multi-thousand-line documents, including a single quotation. Choose viewport layout from real paragraph breaks as well as total length, preserving the existing opt-in and embedded editor behavior.
 
 - Let hosts style GitHub alerts in the editor and HTML, inspect the selected Markdown block, and replace a full math or image block without inserting a second copy. Limit work for scoped styles and restored text in long quotations while refreshing the whole quotation when its alert changes. Preserve a quote or list marker when inserting a line before it and fall back to a plain line break if a list counter overflows.
