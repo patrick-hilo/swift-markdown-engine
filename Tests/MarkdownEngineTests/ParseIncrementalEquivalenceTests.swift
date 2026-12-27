@@ -107,6 +107,129 @@ struct ParseIncrementalEquivalenceTests {
         }
     }
 
+    @Test func tableEditsMatchFullBlocksAndTokenRanges() {
+        let header = "Intro 📌\n\n| Name | Info |\n| :--- | ---: |\n"
+        let tail = "\n| [[später]] | End |\n\n# Tail\n\nParagraph **bold** and [[target]]."
+        let bodies = [
+            "| Red | XX |\n| [[June]] | Later |",
+            "| [[First]] | XX |", "| XX | [[Last]] |",
+            "| XX | Other |", "| [[XX]] | [[another]] |",
+            "| \u{0065}\u{301} | XX |", "| \u{00e9} | XX |",
+            "| *unfinished | XX |\n| closes* | _end_ |",
+            "| \u{0060}unclosed | XX |", "| ==mark== | XX |",
+            "A | XX", "| XX | **strong** |", "| ] | XX |",
+        ]
+        let inserts = ["", "Text", "ab", "↑", "👩‍💻", "a\u{301}", "Änderung 123",
+                       "[[label]]", "**bold**", "==hi==", "\\|", "a | b", "\n# Stop\n", "\n| a | b |\n",
+                       "\r\n", "⟦test⟧", "![a](b)", "<u>x</u>", "~~", "\u{0060}", "$$"]
+        let registry = ExtensionRegistry(extensions: [HighlightExtension(), ParenthesizedMathExtension()],
+                                         referenceLinks: true)
+        for body in bodies {
+            for suffix in [tail, ""] {
+                let initial = header + body + suffix
+                let range = (initial as NSString).range(of: "XX")
+                for insert in inserts {
+                    let text = (initial as NSString).replacingCharacters(in: range, with: insert)
+                    let blocks = BlockParser.computeBlocks(text, registry: registry)
+                    let full = MarkdownTokenizer.fullTokens(blocks: blocks, ns: text as NSString, registry: registry)
+                    for descriptor in [true, false] {
+                        let state = DocumentParseState()
+                        _ = state.tokens(for: initial, edit: nil, registry: registry)
+                        let edit = ParseEditDescriptor(
+                            editedRange: NSRange(location: range.location, length: insert.utf16.count),
+                            delta: insert.utf16.count - range.length)
+                        let actual = state.tokens(for: text, edit: descriptor ? edit : nil, registry: registry)
+                        #expect(state.currentBlocks == blocks, "Block mismatch after replacing XX by \(insert) in \(body)")
+                        #expect(dump(actual) == dump(full), "Token mismatch after replacing XX by \(insert) in \(body)")
+                    }
+                }
+            }
+        }
+    }
+
+    private struct CellDelimiter: MarkdownExtension {
+        let id: String
+        let inline: InlineSyntax?
+        func contentAttributes(theme: MarkdownEditorTheme) -> [NSAttributedString.Key: Any] { [:] }
+        func html(childrenHTML: String) -> String { childrenHTML }
+    }
+
+    @Test func tableEditsMatchCustomDelimitersAndAdjacentWikiLinks() {
+        let custom = ExtensionRegistry(extensions: [
+            CellDelimiter(id: "underline", inline: InlineSyntax(open: "<u>", close: "</u>")),
+            CellDelimiter(id: "letter", inline: InlineSyntax(open: "qq", close: "zz")),
+            CellDelimiter(id: "tag", inline: InlineSyntax(open: "«", close: "»")),
+            CellDelimiter(id: "note", inline: InlineSyntax(open: "[^", close: "]", isFootnoteReference: true)),
+        ], referenceLinks: true)
+        let header = "## Start\n\n| A | B |\n|---|---|\n"
+        let suffix = "\n| [[Next]] | ok |\n\n[org]: https://example.org\n\n[^note]: Text"
+        let fragments = ["<u>", "</u>", "qq", "zz", "«", "»", "\\", "!", "[", "]", "(", ")", "=", "*", "/", "_",
+                         "[^note]", "[[Page|id]]", "[link][org]", "<https://example.org>", "🪁", "e\u{301}", "\u{0060}", ""]
+        for (lhs, rhs) in [("[[A]]", "[[B]]"), ("[[A]]", "Z"), ("AB", "[[B]]"), ("[[A]]", "zz"),
+                           ("A", "»"), ("<u>[[A]]", "Z"), ("[[A]]", "</u>"), ("\\", "[[A]]")] {
+            for before in ["", "c", "\u{0060}", "«Z", "[^X]", "<u>a</u>"] {
+                let left = header + "| " + lhs
+                let right = rhs + " | [[end]] |" + suffix
+                let initial = left + before + right
+                for replacement in fragments {
+                    let updated = left + replacement + right
+                    let state = DocumentParseState()
+                    _ = state.tokens(for: initial, edit: nil, registry: custom)
+                    let edit = ParseEditDescriptor(
+                        editedRange: NSRange(location: left.utf16.count, length: replacement.utf16.count),
+                        delta: replacement.utf16.count - before.utf16.count)
+                    let actual = state.tokens(for: updated, edit: edit, registry: custom)
+                    let blocks = BlockParser.computeBlocks(updated, registry: custom)
+                    let expected = MarkdownTokenizer.fullTokens(blocks: blocks, ns: updated as NSString, registry: custom)
+                    #expect(state.currentBlocks == blocks)
+                    #expect(dump(actual) == dump(expected), "Replacing \(before) with \(replacement) between \(lhs) and \(rhs)")
+                }
+            }
+        }
+    }
+
+    @Test func cellEditsRespectLineEndingsInsideATable() {
+        for separator in ["\r", "\u{0085}", "\u{2028}", "\u{2029}", "\n", "\r\n"] {
+            let prefix = "| A | B |\n|---|---|\n| First | data |"
+            let suffix = "| Last | value |\n\n# End\n"
+            for (middle, replacement) in [(separator + "| Saved | item |\n", "No row"),
+                                          ("| Same | item |\n", separator + "No row" + separator)] {
+                let initial = prefix + middle + suffix
+                let cut = NSRange(location: prefix.utf16.count + (middle.hasPrefix(separator) ? separator.utf16.count : 0),
+                                  length: middle.hasPrefix(separator) ? "| Saved | item".utf16.count : 0)
+                let updated = (initial as NSString).replacingCharacters(in: cut, with: replacement)
+                let state = DocumentParseState()
+                _ = state.tokens(for: initial, edit: nil)
+                let edit = ParseEditDescriptor(editedRange: NSRange(location: cut.location, length: replacement.utf16.count),
+                                               delta: replacement.utf16.count - cut.length)
+                let actual = state.tokens(for: updated, edit: edit)
+                #expect(state.currentBlocks == BlockParser.computeBlocks(updated), "Separator \(separator.debugDescription)")
+                #expect(dump(actual) == groundTruth(updated), "Tokens for \(separator.debugDescription)")
+            }
+        }
+    }
+
+    @Test func tableTypingAtEveryBoundaryMatchesFreshParse() {
+        let start = "Head\n\n| A | B |\n|---|---|\n| [[One]] | B |\n| Val | [[Two]] |\n\nTail"
+        for source in [start, start.replacingOccurrences(of: "\n", with: "\r\n")] {
+            let beginning = (source as NSString).range(of: "| A |").location
+            let stop = (source as NSString).range(of: "Tail").location
+            for index in beginning..<stop {
+                for (length, replacement) in [(0, "x"), (1, ""), (1, "*"), (0, "|"), (0, "\n")] {
+                    let state = DocumentParseState()
+                    _ = state.tokens(for: source, edit: nil)
+                    let edited = (source as NSString).replacingCharacters(in: NSRange(location: index, length: length),
+                                                                           with: replacement)
+                    let edit = ParseEditDescriptor(editedRange: NSRange(location: index, length: replacement.utf16.count),
+                                                   delta: replacement.utf16.count - length)
+                    let changed = state.tokens(for: edited, edit: edit)
+                    #expect(state.currentBlocks == BlockParser.computeBlocks(edited), "Blocks at \(index) after \(replacement)")
+                    #expect(dump(changed) == groundTruth(edited), "Tokens at \(index) after \(replacement)")
+                }
+            }
+        }
+    }
+
     @Test func descriptorDrivenMatchesFullParse() {
         runFuzz(seed: 0xA11CE, useDescriptor: true)
         runFuzz(seed: 0xB0B, useDescriptor: true)

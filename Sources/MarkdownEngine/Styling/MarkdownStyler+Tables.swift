@@ -125,9 +125,12 @@ extension MarkdownStyler {
         let width: CGFloat
         let layout: TableLayout
 
-        init(width: CGFloat, layout: TableLayout) {
+        let bytes: Int
+
+        init(width: CGFloat, layout: TableLayout, bytes: Int? = nil) {
             self.width = width
             self.layout = layout
+            self.bytes = bytes ?? layout.approximateByteCount
         }
     }
 
@@ -164,7 +167,7 @@ extension MarkdownStyler {
     /// Resolved components rather than `ObjectIdentifier`: NSColor addresses are
     /// reused after release, so instance identity can collide across two themes
     /// built in sequence (`colorKey`, and `sameNamedDynamicColorsDoNotCollide`).
-    private static func layoutKeyPrefix(ctx: StylingContext, source: String) -> String {
+    private static func layoutKeyPrefix(ctx: StylingContext, mayHaveMath: Bool) -> String {
         var prefix = ""
         for name in [NSAppearance.Name.aqua, .darkAqua] {
             guard let appearance = NSAppearance(named: name) else { continue }
@@ -172,7 +175,7 @@ extension MarkdownStyler {
         }
         prefix += "x\(ctx.configuration.extensionRegistry.fingerprint)"
         // A baked LaTeX attachment is appearance-specific; see above.
-        if mayContainInlineLatex(source) {
+        if mayHaveMath {
             let current = ctx.layoutBridge?.firstTextContainer?.textView?.effectiveAppearance
                 ?? NSAppearance.currentDrawing()
             prefix += "|tex\(current.name.rawValue)"
@@ -188,7 +191,7 @@ extension MarkdownStyler {
         ctx: StylingContext,
         availableWidth: CGFloat
     ) -> (layout: TableLayout, measured: Bool) {
-        let prefix = layoutKeyPrefix(ctx: ctx, source: source)
+        let prefix = layoutKeyPrefix(ctx: ctx, mayHaveMath: mayContainInlineLatex(source))
         // Cell input offsets depend on exact bytes, including composed accents.
         let key = Data((prefix + "|" + source).utf8) as NSData
         if let cached = tableLayoutCache.object(forKey: key), cached.width == availableWidth {
@@ -207,7 +210,7 @@ extension MarkdownStyler {
             reuseKey: retainMeasurements ? prefix as NSString : nil
         )
         let entry = CachedTableLayout(width: availableWidth, layout: layout)
-        tableLayoutCache.setObject(entry, forKey: key, cost: layout.approximateByteCount + key.length)
+        tableLayoutCache.setObject(entry, forKey: key, cost: entry.bytes + key.length)
         return (layout, true)
     }
 
@@ -235,11 +238,14 @@ extension MarkdownStyler {
                                             ctx: StylingContext, width: CGFloat) -> TableLayout? {
         guard field.publishing, field.cell.row > 0, field.source.text.isEmpty,
               field.source.range.length == 0 else { return nil }
-        // The text view owns the paragraph ending. The parsed table token
-        // ends before it; cache entries use the exact bytes of that token.
-        var base = field.initialTable
-        if base.last?.isNewline == true, source.last?.isNewline != true { base.removeLast() }
-        let key = Data((layoutKeyPrefix(ctx: ctx, source: base) + "|" + base).utf8) as NSData
+        let changedMath = mayContainInlineLatex(source)
+        let prefix = layoutKeyPrefix(ctx: ctx, mayHaveMath: changedMath)
+        let changedKey = Data((prefix + "|" + source).utf8) as NSData
+        if let hit = tableLayoutCache.object(forKey: changedKey), hit.width == width { return hit.layout }
+        let base = field.initialTableToken
+        let baseMath = mayContainInlineLatex(base)
+        let originalPrefix = changedMath == baseMath ? prefix : layoutKeyPrefix(ctx: ctx, mayHaveMath: baseMath)
+        let key = Data((originalPrefix + "|" + base).utf8) as NSData
         guard let entry = tableLayoutCache.object(forKey: key), entry.width == width else { return nil }
         let old = entry.layout
         let row = field.cell.row, column = field.cell.column
@@ -278,11 +284,16 @@ extension MarkdownStyler {
         if delta > 0 {
             for i in (column + 1)..<left.count { left[i] += delta }
         }
-        return TableLayout(columnWidths: widths, rowContentHeights: old.rowContentHeights,
-                           columnLeft: left, rowTop: old.rowTop,
-                           size: NSSize(width: old.size.width + delta, height: old.size.height),
-                           alignments: old.alignments, headerCells: old.headerCells, bodyCells: body,
-                           usesNaturalWidths: true, mutedText: old.mutedText)
+        let updated = TableLayout(columnWidths: widths, rowContentHeights: old.rowContentHeights,
+                                  columnLeft: left, rowTop: old.rowTop,
+                                  size: NSSize(width: old.size.width + delta, height: old.size.height),
+                                  alignments: old.alignments, headerCells: old.headerCells, bodyCells: body,
+                                  usesNaturalWidths: true, mutedText: old.mutedText)
+        // Unchanged cells and offsets keep their original cost, including attachments.
+        let bytes = entry.bytes - TableLayout.cellCost(old.bodyCells[row - 1][column]) + TableLayout.cellCost(value)
+        let changed = CachedTableLayout(width: width, layout: updated, bytes: bytes)
+        tableLayoutCache.setObject(changed, forKey: changedKey, cost: bytes + changedKey.length)
+        return updated
     }
 
     static func styleTables(_ ctx: StylingContext) -> [StyledRange] {

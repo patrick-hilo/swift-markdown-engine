@@ -101,6 +101,26 @@ struct TableTextDrawingTests {
         }
     }
 
+    @Test func hitTestingAtRowAndColumnEdgesUsesTheFollowingBand() throws {
+        let table = try layout(simple)
+        for (r, y) in table.rowTop.enumerated() {
+            for (c, x) in table.columnLeft.enumerated() {
+                let hit = table.cell(at: CGPoint(x: x, y: y))
+                if r < table.rowCount && c < table.columnCount {
+                    #expect(hit?.row == r && hit?.column == c)
+                } else {
+                    #expect(hit == nil)
+                }
+                let previous = table.cell(at: CGPoint(x: x.nextDown, y: y.nextDown))
+                if r > 0 && c > 0 {
+                    #expect(previous?.row == r - 1 && previous?.column == c - 1)
+                } else {
+                    #expect(previous == nil)
+                }
+            }
+        }
+    }
+
     @Test func hitTestingOutsideTheTableFindsNoCell() throws {
         let table = try layout(simple)
         #expect(table.cell(at: CGPoint(x: -1, y: 10)) == nil)
@@ -260,27 +280,74 @@ struct TableTextDrawingTests {
         #expect(try pixels(of: culled).bytes == pixels(of: whole).bytes)
 
         // …and it really did leave the rest out.
-        let visible = (0..<table.columnCount).filter { table.columnIsVisible($0, x0: 0, clip: box) }
+        let visible = Array(table.visibleColumns(x0: 0, clip: box))
         #expect(visible == [0], "only the first column reaches into the box")
         #expect(table.columnCount == 8, "the fixture must have columns to skip")
+    }
+
+    @Test func binaryBandSearchMatchesEveryPartiallyVisibleRow() throws {
+        var edges = [CGFloat(1)]
+        for row in 0..<257 { edges.append(edges[row] + CGFloat(14 + (row % 13))) }
+        for y in [CGFloat(-55.5), 0, 23.25] {
+            for edge in edges {
+                for delta in [CGFloat(-1), -0.25, 0, 0.25, 1] {
+                    let top = y + edge + delta, bottom = top + 35
+                    let visible = TableLayout.visibleBands(edges, origin: y, min: top, max: bottom)
+                    let expected = (0..<257).filter { y + edges[$0 + 1] > top && y + edges[$0] < bottom }
+                    #expect(Array(visible) == expected)
+                }
+            }
+        }
+        #expect(TableLayout.visibleBands(edges, origin: 0, min: -20, max: 0).isEmpty)
+        #expect(TableLayout.visibleBands(edges, origin: 0, min: 1, max: 1).isEmpty)
+    }
+
+    @Test func clippedSeparatorsAndTextMatchTheWholeGrid() throws {
+        let header = "| Left | Centre | Right |\n|:---|:---:|---:|\n"
+        let source = header + (1...42).map { "| \($0) | Text | Test |" }.joined(separator: "\n")
+        let parsed = try #require(MarkdownStyler.parseTableSource(source))
+        let ctx = makeContext(for: source)
+        let aqua = try #require(NSAppearance(named: .aqua))
+        let oracle = legacyRenderTable(
+            parsed, baseFont: ctx.baseFont, theme: ctx.configuration.theme,
+            codeBackgroundColor: ctx.codeBackgroundColor, latex: ctx.services.latex,
+            appearance: aqua, availableWidth: 400, extensions: ctx.configuration.extensions
+        )
+        let table = try layout(source, width: 400)
+        let window = CGSize(width: 113, height: 83)
+        for y in [CGFloat(0), table.rowTop[12] - 1, table.rowTop[12], table.size.height - window.height] {
+            for x in [CGFloat(0), table.columnLeft[1] - 1, table.size.width - window.width] {
+                let box = CGRect(origin: .zero, size: window)
+                let drawn = MarkdownStyler.bitmapImage(size: window, appearance: aqua) {
+                    NSBezierPath(rect: box).setClip()
+                    table.draw(at: CGPoint(x: 0, y: -y), horizontalOffset: x, clip: box)
+                }
+                let cropped = MarkdownStyler.bitmapImage(size: window, appearance: aqua) {
+                    NSGraphicsContext.current?.imageInterpolation = .none
+                    oracle.draw(in: CGRect(x: -x, y: -y, width: oracle.size.width, height: oracle.size.height))
+                }
+                let a = try pixels(of: drawn), b = try pixels(of: cropped)
+                #expect(a.bytes == b.bytes, "Grid crop at \(x), \(y)")
+            }
+        }
     }
 
     /// Which rows and columns the culling keeps, at the boundaries.
     @Test func theCullingKeepsEveryBandThatTouchesTheClip() throws {
         let table = try layout(simple, width: 600)
         let full = CGRect(x: 0, y: 0, width: table.size.width, height: table.size.height)
-        #expect((0..<table.columnCount).allSatisfy { table.columnIsVisible($0, x0: 0, clip: full) })
-        #expect((0..<table.rowCount).allSatisfy { table.rowIsVisible($0, y0: 0, clip: full) })
-        #expect((0..<table.columnCount).allSatisfy { table.columnIsVisible($0, x0: 0, clip: nil) },
+        #expect(table.visibleColumns(x0: 0, clip: full) == 0..<table.columnCount)
+        #expect(table.visibleRows(y0: 0, clip: full) == 0..<table.rowCount)
+        #expect(table.visibleColumns(x0: 0, clip: nil) == 0..<table.columnCount,
                 "no clip means no culling")
 
         // A clip a few points wide at the very left keeps the first column only,
         // and a scrolled table keeps the columns the offset moved into the box.
         let sliver = CGRect(x: 0, y: 0, width: 3, height: table.size.height)
-        #expect((0..<table.columnCount).filter { table.columnIsVisible($0, x0: 0, clip: sliver) } == [0])
+        #expect(table.visibleColumns(x0: 0, clip: sliver) == 0..<1)
         let shifted = -table.columnLeft[1]   // first column scrolled out to the left
-        #expect(table.columnIsVisible(0, x0: shifted, clip: sliver) == false)
-        #expect(table.columnIsVisible(1, x0: shifted, clip: sliver))
+        #expect(!table.visibleColumns(x0: shifted, clip: sliver).contains(0))
+        #expect(table.visibleColumns(x0: shifted, clip: sliver).contains(1))
     }
 
     /// A guard on the guard above: an offset that is off by two points has to

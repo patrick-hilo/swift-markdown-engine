@@ -96,30 +96,38 @@ struct TextStylingService {
         let spellingDisabledRanges = styledRanges.compactMap { (range, attrs) -> NSRange? in
             attrs[.spellingState] as? Int == 0 ? range : nil
         }
-
-        // Remove existing spelling markers before reapplying disabled ranges.
-        for disabledRange in spellingDisabledRanges {
-            layoutBridge?.removeTemporaryAttribute(.spellingState, forCharacterRange: disabledRange)
+        let base: [NSAttributedString.Key: Any] = [
+            .font: baseFont, .foregroundColor: configuration.theme.bodyText, .paragraphStyle: paragraphStyle
+        ]
+        var attributeTime: UInt64 = 0
+        func apply(_ group: [NSRange], disabling disabled: [NSRange]) {
+            for range in disabled {
+                layoutBridge?.removeTemporaryAttribute(.spellingState, forCharacterRange: range)
+            }
+            textView.textStorage?.beginEditing()
+            for range in disabled {
+                textView.textStorage?.addAttribute(.spellingState, value: 0, range: range)
+            }
+            let attrT0 = DispatchTime.now().uptimeNanoseconds
+            applyStyledRanges(styledRanges, paragraphs: group, baseAttributes: base, to: textView.textStorage)
+            textView.textStorage?.endEditing()
+            attributeTime += DispatchTime.now().uptimeNanoseconds - attrT0
         }
-
-        textView.textStorage?.beginEditing()
-        for disabledRange in spellingDisabledRanges {
-            textView.textStorage?.addAttribute(.spellingState, value: 0, range: disabledRange)
+        if localEdit, configuration.editsTableCells,
+           let rows = editedCellRows(in: textView, paragraphs: paragraphs, styles: styledRanges) {
+            for row in rows {
+                // A spelling change across the full grid would invalidate it too.
+                let disabled = spellingDisabledRanges.compactMap { range -> NSRange? in
+                    let part = NSIntersectionRange(range, row)
+                    return part.length > 0 ? part : nil
+                }
+                apply([row], disabling: disabled)
+            }
+        } else {
+            apply(paragraphs, disabling: spellingDisabledRanges)
         }
-        let spellMs = Double(DispatchTime.now().uptimeNanoseconds - spellT0) / 1_000_000
-        let attrT0 = DispatchTime.now().uptimeNanoseconds
-        applyStyledRanges(
-            styledRanges,
-            paragraphs: paragraphs,
-            baseAttributes: [
-                .font: baseFont,
-                .foregroundColor: configuration.theme.bodyText,
-                .paragraphStyle: paragraphStyle
-            ],
-            to: textView.textStorage
-        )
-        textView.textStorage?.endEditing()
-        let attrMs = Double(DispatchTime.now().uptimeNanoseconds - attrT0) / 1_000_000
+        let spellMs = Double(DispatchTime.now().uptimeNanoseconds - spellT0 - attributeTime) / 1_000_000
+        let attrMs = Double(attributeTime) / 1_000_000
         let evlT0 = DispatchTime.now().uptimeNanoseconds
         textView.setNeedsDisplay(textView.visibleRect)
         if let native = textView as? NativeTextView {
@@ -139,6 +147,57 @@ struct TextStylingService {
         }
         let evlMs = Double(DispatchTime.now().uptimeNanoseconds - evlT0) / 1_000_000
         PerfTrace.note { "  restyle split: styleAttrs=\(String(format: "%.2f", styleMs))ms spell=\(String(format: "%.2f", spellMs))ms attrApply(paras=\(paragraphs.count))=\(String(format: "%.2f", attrMs))ms ensureVisLayout=\(String(format: "%.2f", evlMs))ms" }
+    }
+
+    // The full grid is drawn by the first paragraph. TextKit invalidates
+    // everything between the ends of one editing transaction. Reapply the
+    // visible anchor and the edited source row separately when the hidden
+    // body still uses the same uniform attributes as the separator row.
+    private static func editedCellRows(
+        in view: NSTextView, paragraphs: [NSRange], styles: [StyledRange]
+    ) -> [NSRange]? {
+        guard let field = (view as? NativeTextView)?.tableCellEditor, field.cell.row > 0,
+              let row = field.publishingRow, let storage = view.textStorage,
+              let anchor = styles.first(where: { $0.1[.tableLayout] != nil }),
+              let grid = (anchor.1[.scrollableBlockFullRange] as? NSValue)?.rangeValue,
+              anchor.0.location == grid.location, grid.location == field.cell.tableRange.location,
+              grid.upperBound <= storage.length, grid.length > 0, paragraphs.contains(grid),
+              let prior = storage.attribute(.scrollableBlockFullRange, at: grid.location, effectiveRange: nil) as? NSValue,
+              prior.rangeValue == field.cell.tableRange,
+              let old = storage.attribute(.tableLayout, at: grid.location, effectiveRange: nil) as? TableLayout,
+              let next = anchor.1[.tableLayout] as? TableLayout,
+              old.rowCount > 64, old.rowCount == next.rowCount, old.columnCount == next.columnCount else { return nil }
+
+        let text = storage.string as NSString
+        let head = text.paragraphRange(for: NSRange(location: grid.location, length: 0))
+        guard head.upperBound < row.location, row.upperBound <= grid.upperBound,
+              storage.attribute(.collapsedGridLine, at: head.upperBound, effectiveRange: nil) as? Bool == true
+        else { return nil }
+        var end = grid.upperBound
+        if text.character(at: end - 1) == 10 { end -= 1 }
+        if text.character(at: end - 1) == 13 { end -= 1 }
+        var collapsed = false
+        for (range, attrs) in styles {
+            // Different inline styles, a second block or a mode change
+            // require the normal full pass. The last line break, if any,
+            // carries paragraph attributes but no source markers.
+            guard grid.location <= range.location, range.upperBound <= grid.upperBound else { return nil }
+            if range.upperBound <= head.upperBound { continue }
+            guard range.location <= head.upperBound, range.upperBound >= end else { return nil }
+            for (key, value) in attrs {
+                guard let stored = storage.attribute(key, at: head.upperBound, effectiveRange: nil) as? NSObject,
+                      stored.isEqual(value) else { return nil }
+            }
+            if attrs[.collapsedGridLine] as? Bool == true, range.upperBound == grid.upperBound { collapsed = true }
+        }
+        guard collapsed else { return nil }
+        var result = [row, head]
+        for paragraph in paragraphs {
+            if NSIntersectionRange(paragraph, grid) == paragraph { continue }
+            guard NSIntersectionRange(paragraph, grid).length == 0 else { return nil }
+            result.append(paragraph)
+        }
+        return result
     }
 
     /// One NSTextStorage transaction invalidates the entire span of its edits.

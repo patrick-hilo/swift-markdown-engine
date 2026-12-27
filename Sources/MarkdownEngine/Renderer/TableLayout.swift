@@ -94,19 +94,22 @@ final class TableLayout: NSObject {
     var approximateByteCount: Int {
         var bytes = (columnWidths.count + rowContentHeights.count
                      + columnLeft.count + rowTop.count) * MemoryLayout<CGFloat>.size
-        func account(_ cell: NSAttributedString) {
-            bytes += cell.length * 2 + 128
-            cell.enumerateAttribute(
-                .attachment, in: NSRange(location: 0, length: cell.length), options: []
-            ) { value, _, _ in
-                guard let image = (value as? NSTextAttachment)?.image else { return }
-                guard let cgImage = image.representations.first?
-                    .cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
-                bytes += cgImage.bytesPerRow * cgImage.height
-            }
-        }
+        func account(_ cell: NSAttributedString) { bytes += Self.cellCost(cell) }
         headerCells.forEach(account)
         bodyCells.forEach { $0.forEach(account) }
+        return bytes
+    }
+
+    static func cellCost(_ cell: NSAttributedString) -> Int {
+        var bytes = cell.length * 2 + 128
+        cell.enumerateAttribute(
+            .attachment, in: NSRange(location: 0, length: cell.length), options: []
+        ) { value, _, _ in
+            guard let image = (value as? NSTextAttachment)?.image else { return }
+            guard let cgImage = image.representations.first?
+                .cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+            bytes += cgImage.bytesPerRow * cgImage.height
+        }
         return bytes
     }
 
@@ -132,17 +135,10 @@ final class TableLayout: NSObject {
     /// space. Returns `nil` on a border or outside the table.
     func cell(at point: CGPoint) -> (row: Int, column: Int)? {
         guard point.x >= 0, point.y >= 0, point.x <= size.width, point.y <= size.height else { return nil }
-        var column: Int?
-        for i in 0..<columnCount where point.x >= columnLeft[i] && point.x < columnLeft[i + 1] {
-            column = i
-            break
-        }
-        var row: Int?
-        for i in 0..<rowCount where point.y >= rowTop[i] && point.y < rowTop[i + 1] {
-            row = i
-            break
-        }
-        guard let column, let row else { return nil }
+        let column = Self.firstBand(columnLeft, origin: 0, endingAfter: point.x)
+        let row = Self.firstBand(rowTop, origin: 0, endingAfter: point.y)
+        guard column < columnCount, row < rowCount,
+              point.x >= columnLeft[column], point.y >= rowTop[row] else { return nil }
         return (row, column)
     }
 
@@ -210,17 +206,20 @@ final class TableLayout: NSObject {
         outer.lineWidth = border
         outer.stroke()
 
+        let rows = visibleRows(y0: y0, clip: visibleBox)
+        let columns = visibleColumns(x0: x0, clip: visibleBox)
+        // Keep the bordering lines even for a fractional clip at a cell edge.
         let separators = NSBezierPath()
         separators.lineWidth = border
         if columnCount > 1 {
-            for i in 1..<columnCount {
+            for i in max(1, columns.lowerBound)..<min(columnCount, columns.upperBound + 1) {
                 let x = x0 + columnLeft[i] - border / 2
                 separators.move(to: NSPoint(x: x, y: y0))
                 separators.line(to: NSPoint(x: x, y: y0 + size.height))
             }
         }
         if rowCount > 1 {
-            for i in 1..<rowCount {
+            for i in max(1, rows.lowerBound)..<min(rowCount, rows.upperBound + 1) {
                 let y = y0 + rowTop[i] - border / 2
                 separators.move(to: NSPoint(x: x0, y: y))
                 separators.line(to: NSPoint(x: x0 + size.width, y: y))
@@ -228,8 +227,8 @@ final class TableLayout: NSObject {
         }
         separators.stroke()
 
-        for row in 0..<rowCount where rowIsVisible(row, y0: y0, clip: visibleBox) {
-            for column in 0..<columnCount where columnIsVisible(column, x0: x0, clip: visibleBox) {
+        for row in rows {
+            for column in columns {
                 guard let cell = cellText(row: row, column: column),
                       var rect = cellTextRect(row: row, column: column) else { continue }
                 rect.origin.x += x0
@@ -239,18 +238,37 @@ final class TableLayout: NSObject {
         }
     }
 
-    /// Whether a row's band reaches into `clip`. Internal so the culling can be
-    /// asserted directly: the pixel tests prove it changes nothing, this proves
-    /// it actually leaves something out.
-    func rowIsVisible(_ row: Int, y0: CGFloat, clip: CGRect?) -> Bool {
-        guard let clip else { return true }
-        return y0 + rowTop[row + 1] > clip.minY && y0 + rowTop[row] < clip.maxY
+    // The positions include the end of the last cell. Search those edges
+    // directly so a window near the last row never visits all earlier rows.
+    private static func firstBand(_ edges: [CGFloat], origin: CGFloat, endingAfter position: CGFloat) -> Int {
+        var lo = 0, hi = edges.count - 1
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if origin + edges[mid + 1] <= position { lo = mid + 1 } else { hi = mid }
+        }
+        return lo
     }
 
-    /// Whether a column's band reaches into `clip`; see `rowIsVisible`.
-    func columnIsVisible(_ column: Int, x0: CGFloat, clip: CGRect?) -> Bool {
-        guard let clip else { return true }
-        return x0 + columnLeft[column + 1] > clip.minX && x0 + columnLeft[column] < clip.maxX
+    static func visibleBands(_ edges: [CGFloat], origin: CGFloat, min lower: CGFloat, max upper: CGFloat) -> Range<Int> {
+        let count = edges.count - 1
+        guard count > 0, upper > lower else { return 0..<0 }
+        let start = firstBand(edges, origin: origin, endingAfter: lower)
+        var lo = start, hi = count
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if origin + edges[mid] < upper { lo = mid + 1 } else { hi = mid }
+        }
+        return start..<lo
+    }
+
+    func visibleRows(y0: CGFloat, clip: CGRect?) -> Range<Int> {
+        guard let clip else { return 0..<rowCount }
+        return Self.visibleBands(rowTop, origin: y0, min: clip.minY, max: clip.maxY)
+    }
+
+    func visibleColumns(x0: CGFloat, clip: CGRect?) -> Range<Int> {
+        guard let clip else { return 0..<columnCount }
+        return Self.visibleBands(columnLeft, origin: x0, min: clip.minX, max: clip.maxX)
     }
 
     /// Applies the column's alignment and word wrapping, then draws the cell.

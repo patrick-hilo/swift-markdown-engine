@@ -27,11 +27,23 @@ final class TableCellEditor: NSTextView, NSTextViewDelegate {
     weak var owner: NativeTextView?
     var cell: RenderedTableCell
     let initialTable: String
+    // TextKit includes the paragraph ending. A table token excludes CR/LF.
+    // Normalize once while the field is active, even for a bridged NSString.
+    private(set) lazy var initialTableToken: String = {
+        let text = initialTable as NSString
+        var end = text.length
+        if end > 0, text.character(at: end - 1) == 10 { end -= 1 }
+        if end > 0, text.character(at: end - 1) == 13 { end -= 1 }
+        return MarkdownStyler.tableSource(in: text, range: NSRange(location: 0, length: end))
+    }()
     var lastTable: String
     var lastInput: String
     let source: TableCellSource
     var replacementRange: NSRange
     var publishing = false
+    // Present only during a one-paragraph cell replacement, never during
+    // cancel, undo or a notification at the end of composition.
+    var publishingRow: NSRange?
     private var changeObserver: NSObjectProtocol?
 
     init(owner: NativeTextView, cell: RenderedTableCell, table: String, source: TableCellSource) {
@@ -411,8 +423,15 @@ extension NativeTextView {
         defer { coordinator.isProgrammaticEdit = wasProgrammatic; field.publishing = false }
         let oldOffset = field.cell.sourceID.flatMap { tableHorizontalScrollOffsets[$0] } ?? 0
         guard shouldChangeText(in: range, replacementString: replacement) else { return false }
+        let oldRow = (storage.string as NSString).paragraphRange(for: NSRange(location: range.location, length: 0))
         storage.replaceCharacters(in: range, with: replacement)
-        let newLength = field.cell.tableRange.length + (replacement as NSString).length - range.length
+        let delta = (replacement as NSString).length - range.length
+        let newLength = field.cell.tableRange.length + delta
+        if range == field.replacementRange, range.upperBound <= oldRow.upperBound {
+            let row = (storage.string as NSString).paragraphRange(for: NSRange(location: range.location, length: 0))
+            if row.location == oldRow.location, row.length == oldRow.length + delta { field.publishingRow = row }
+        }
+        defer { field.publishingRow = nil }
         let newRange = NSRange(location: field.cell.tableRange.location, length: newLength)
         // Keep the document caret outside the table; only the cell field owns input here.
         setSelectedRange(NSRange(location: min(NSMaxRange(newRange), storage.length), length: 0))

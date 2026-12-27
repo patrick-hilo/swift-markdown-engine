@@ -103,7 +103,9 @@ enum InlineParser {
             case backtick, backslash, bang, lbracket, dollar, asterisk, underscore, 60:
                 return true
             default:
-                if registry.canStartSpan(with: code) { return true }
+                if registry.canStartSpan(with: code), registry.entries.contains(where: { $0.open.first == code }) {
+                    return true
+                }
             }
         }
         return false

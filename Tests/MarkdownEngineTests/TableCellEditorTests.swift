@@ -240,13 +240,19 @@ struct TableCellEditorTests {
     /// Reopen without an active cell to compare text, attributes and hit areas
     /// with the normal layout of exactly the same Markdown.
     private func checkFreshTable(_ h: Harness) throws {
-        let control = try Harness(h.view.string)
+        // Header padding changes the cache key without changing the displayed table.
+        // The control must measure independently even when the edited layout is cached.
+        let original = h.view.string as NSString
+        let separate = original.replacingCharacters(in: NSRange(location: h.tableStart + 1, length: 0), with: "      ")
+        let control = try Harness(separate)
         defer { control.close() }
         func read(_ host: Harness) throws -> TableLayout {
             try #require(host.view.renderedTable(at: host.tableStart)?.layout)
         }
         let current = try read(h)
         let full = try read(control)
+        #expect(current !== full)
+        #expect(current.approximateByteCount == full.approximateByteCount)
         #expect(current.size == full.size)
         #expect(current.columnWidths == full.columnWidths)
         #expect(current.columnLeft == full.columnLeft)
@@ -256,6 +262,54 @@ struct TableCellEditorTests {
         #expect(current.alignments == full.alignments)
         #expect(current.headerCells == full.headerCells)
         #expect(current.bodyCells == full.bodyCells)
+    }
+
+    @Test func editingABodyRowPreservesTheHiddenRowsAndTheFollowingParagraphs() throws {
+        for (index, tail) in [(1, ""), (160, "\n\nAfter."), (320, "\n\n## Next\n\n[link](https://example.org) and **strong**.")] {
+            let prefix = "# Start\n\n[before](https://example.com)\n\n| Key | Value | Link |\n| --- | :---: | ---: |\n"
+            let lines = (1...320).map { "| \($0) |  | [[Page\($0)]] |" }
+            let source = prefix + lines.joined(separator: "\n") + tail
+            let h = try Harness(source)
+            defer { h.close() }
+            let undo = try #require(h.view.undoManager)
+            undo.groupsByEvent = false
+            let field = try h.begin(row: index, column: 1)
+            func verify() throws {
+                try checkFreshTable(h)
+                let table = try #require(h.view.renderedTable(at: h.tableStart))
+                let text = h.view.string as NSString
+                let storage = try #require(h.view.textStorage)
+                let range = try #require((storage.attribute(.scrollableBlockFullRange, at: h.tableStart, effectiveRange: nil) as? NSValue)?.rangeValue)
+                #expect(table.cell(row: index, column: 1)?.tableRange == range)
+                let full = try Harness(h.view.string)
+                defer { full.close() }
+                let other = try #require(full.view.textStorage)
+                let header = text.paragraphRange(for: NSRange(location: h.tableStart, length: 0))
+                let rest = NSRange(location: header.upperBound, length: storage.length - header.upperBound)
+                #expect(storage.attributedSubstring(from: rest).isEqual(to: other.attributedSubstring(from: rest)))
+                let start = NSRange(location: 0, length: header.location)
+                #expect(storage.attributedSubstring(from: start).isEqual(to: other.attributedSubstring(from: start)))
+                for pos in [header.upperBound, text.range(of: "| \(index) |").location, range.upperBound - 1] {
+                    #expect(storage.attribute(.collapsedGridLine, at: pos, effectiveRange: nil) as? Bool == true)
+                }
+            }
+            undo.beginUndoGrouping()
+            for word in ["a", "📍e\u{301}", "p | q", "x<br>y", "**bold**", ""] {
+                field.insertText(word, replacementRange: NSRange(location: 0, length: (field.string as NSString).length))
+                try verify()
+            }
+            field.insertText("Final", replacementRange: field.selectedRange())
+            undo.endUndoGrouping()
+            let final = source.replacingOccurrences(of: "| \(index) |  |", with: "| \(index) | Final |")
+            #expect(h.view.string == final)
+            try verify()
+            field.undo(nil)
+            #expect(h.view.string == source)
+            try verify()
+            undo.redo()
+            #expect(h.view.string == final)
+            try verify()
+        }
     }
 
     @Test func fillingAnEmptyColumnMatchesAFreshMeasurement() throws {

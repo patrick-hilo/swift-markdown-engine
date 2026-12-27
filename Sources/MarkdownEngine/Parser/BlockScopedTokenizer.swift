@@ -179,6 +179,11 @@ extension MarkdownTokenizer {
         if first > last || blocks[first].range.location > changeEndNew || NSMaxRange(blocks[last].range) < changeStart {
             return delta == 0 ? (prevTokens, 0) : nil
         }
+        if first == last, blocks[first].kind == .table,
+           let changed = changedTable(blocks[first].range, previous: prevTokens,
+                                      new: n, diff: diff, registry: registry) {
+            return (changed, 1)
+        }
         lo = first
         hi = last
 
@@ -210,6 +215,48 @@ extension MarkdownTokenizer {
         }
         for t in prevTokens where t.range.location >= regionEndOld { result.append(t.shifted(by: delta)) }  // suffix, shifted
         return (result, hi - lo + 1)
+    }
+
+    /// A table token spans its source except the final line break. When
+    /// the only inline tokens are unchanged wiki-links and the text between
+    /// them cannot introduce any markup, their UTF-16 offsets suffice.
+    private static func changedTable(_ block: NSRange, previous: [MarkdownToken],
+                                     new: [unichar], diff: BufferDiff,
+                                     registry: ExtensionRegistry) -> [MarkdownToken]? {
+        let start = block.location
+        guard diff.changeStart > start,
+              let index = previous.firstIndex(where: { $0.range.location >= start }),
+              previous[index].kind == .table, previous[index].range.location == start,
+              diff.changeEndOld < NSMaxRange(previous[index].range) else { return nil }
+        var end = NSMaxRange(block)
+        if end > start, new[end - 1] == 10 { end -= 1 }
+        if end > start, new[end - 1] == 13 { end -= 1 }
+        let oldEnd = NSMaxRange(previous[index].range)
+        guard end == oldEnd + diff.delta, diff.changeEndNew < end else { return nil }
+
+        var cursor = start
+        var output = previous
+        let span = NSRange(location: start, length: end - start)
+        output[index] = MarkdownToken(kind: .table, range: span, contentRange: span, markerRanges: [])
+        for i in (index + 1)..<previous.count {
+            let item = previous[i]
+            if item.range.location >= oldEnd {
+                if diff.delta != 0 { output[i] = item.shifted(by: diff.delta) }
+                continue
+            }
+            guard item.kind == .wikiLink, NSMaxRange(item.range) <= oldEnd,
+                  NSMaxRange(item.range) <= diff.changeStart || item.range.location >= diff.changeEndOld else {
+                return nil
+            }
+            let moved = item.range.location >= diff.changeEndOld && diff.delta != 0
+                ? item.shifted(by: diff.delta) : item
+            guard cursor <= moved.range.location,
+                  !InlineParser.mayContainMarkup(new[cursor..<moved.range.location], registry: registry) else { return nil }
+            output[i] = moved
+            cursor = NSMaxRange(moved.range)
+        }
+        guard !InlineParser.mayContainMarkup(new[cursor..<end], registry: registry) else { return nil }
+        return output
     }
 
     /// Cached block-relative tokens for `sub` (computed on miss); a pure memo over

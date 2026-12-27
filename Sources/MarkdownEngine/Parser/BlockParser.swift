@@ -210,6 +210,16 @@ enum BlockParser {
             if oldBlocks[m].range.location <= changeStart { lo = m } else { hi = m - 1 }
         }
         let firstIdx = lo
+        if oldBlocks[firstIdx].kind == .table,
+           preservesBodyRow(oldBlocks[firstIdx].range, old: o, new: n, diff: diff) {
+            var result = oldBlocks
+            let original = oldBlocks[firstIdx].range
+            result[firstIdx] = Block(kind: .table, range: NSRange(location: original.location, length: original.length + delta))
+            if delta != 0 {
+                for index in (firstIdx + 1)..<result.count { result[index] = result[index].shifted(by: delta) }
+            }
+            return (result, 1)
+        }
         lo = 0; hi = oldBlocks.count - 1
         while lo < hi {                       // first block ending >= changeEnd
             let m = (lo + hi) / 2
@@ -518,6 +528,34 @@ enum BlockParser {
         let title = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard cells.count > 1 || (hasOuterPipes(title) && hasOuterPipes(rule)) else { return false }
         return TableSourceRow(title).columnCount == cells.count
+    }
+
+    /// A change strictly inside an outer-pipe data row cannot affect its
+    /// header or its neighbours. Reject line breaks and changed delimiters.
+    private static func preservesBodyRow(_ table: NSRange, old: [unichar], new: [unichar], diff: BufferDiff) -> Bool {
+        let start = diff.changeStart, end = diff.changeEndOld
+        guard start > table.location, end < NSMaxRange(table),
+              let first = old[table.location..<start].firstIndex(of: 10),
+              let second = old[(first + 1)..<start].firstIndex(of: 10),
+              start > second + 1 else { return false }
+        // NSString.lineRange also splits at bare CR and Unicode line
+        // separators. Only the two confirmed LF boundaries above may
+        // conservatively exclude a table from the fast path.
+        func breaksLine(_ unit: unichar) -> Bool {
+            switch unit {
+            case 10...13, 0x85, 0x2028, 0x2029: return true
+            default: return false
+            }
+        }
+        let row = (old[(second + 1)..<start].lastIndex(where: breaksLine) ?? second) + 1
+        guard row < start, old[row] == 124 else { return false }
+        func safe(_ units: ArraySlice<unichar>) -> Bool {
+            !units.contains { breaksLine($0) || $0 == 124 }
+        }
+        guard safe(old[start..<end]), safe(new[start..<diff.changeEndNew]) else { return false }
+        let last = old[end..<NSMaxRange(table)].firstIndex(where: breaksLine) ?? NSMaxRange(table)
+        guard end < last, old[last - 1] == 124, last + diff.delta - row >= 3 else { return false }
+        return hasOuterPipes(String(decoding: new[row..<(last + diff.delta)], as: UTF16.self))
     }
 
     private static func hasOuterPipes(_ line: String) -> Bool {
