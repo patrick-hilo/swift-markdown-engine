@@ -107,6 +107,28 @@ struct ParseIncrementalEquivalenceTests {
         }
     }
 
+    @Test func editingLongDocumentsPreservesAllOffsets() throws {
+        for newline in ["\n", "\r\n"] {
+            let gap = newline + newline
+            let part = String(repeating: "# Überschrift 📌" + gap + "Ein **Wort**" + gap, count: 100)
+            for (prefix, suffix) in [("", part), (part, part), (part, "")] {
+                let previous = prefix + "Hier XX im Satz." + gap + suffix
+                let range = (previous as NSString).range(of: "XX")
+                let old = BlockParser.computeBlocks(previous)
+                for insert in ["", "XY", "👩‍💻", "A" + gap + "# Kapitel" + gap + "B"] {
+                    let updated = (previous as NSString).replacingCharacters(in: range, with: insert)
+                    let diff = BufferDiff(changeStart: range.location, changeEndOld: range.upperBound,
+                                          changeEndNew: range.location + insert.utf16.count,
+                                          delta: insert.utf16.count - range.length)
+                    let actual = try #require(BlockParser.incrementalParse(
+                        oldChars: Array(previous.utf16), oldBlocks: old, newChars: Array(updated.utf16),
+                        newNS: updated as NSString, diff: diff))
+                    #expect(actual.blocks == BlockParser.computeBlocks(updated))
+                }
+            }
+        }
+    }
+
     @Test func tableEditsMatchFullBlocksAndTokenRanges() {
         let header = "Intro 📌\n\n| Name | Info |\n| :--- | ---: |\n"
         let tail = "\n| [[später]] | End |\n\n# Tail\n\nParagraph **bold** and [[target]]."

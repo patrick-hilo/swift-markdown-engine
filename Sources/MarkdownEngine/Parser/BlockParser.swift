@@ -272,12 +272,17 @@ enum BlockParser {
             }
         }
 
-        // 6. Splice: prefix (unchanged) + reparsed window + suffix (shifted).
+        // Keep the entire suffix in the final array. A keystroke near the start
+        // of a long document can shift hundreds of thousands of ranges.
+        let suffix = oldBlocks[(winLast + 1)...]
         var result: [Block] = []
-        result.append(contentsOf: oldBlocks[0..<winFirst])
+        result.reserveCapacity(winFirst + reparsed.count + suffix.count)
+        result.append(contentsOf: oldBlocks[..<winFirst])
         result.append(contentsOf: reparsed)
-        if winLast + 1 < oldBlocks.count {
-            result.append(contentsOf: oldBlocks[(winLast + 1)...].map { $0.shifted(by: delta) })
+        if delta == 0 {
+            result.append(contentsOf: suffix)
+        } else {
+            for block in suffix { result.append(block.shifted(by: delta)) }
         }
 
         // 7. Validate gap-free tiling of [0, newLen); else full reparse.
