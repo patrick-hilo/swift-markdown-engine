@@ -13,9 +13,6 @@ import AppKit
 
 extension NativeTextView {
     override func setSpellingState(_ value: Int, range charRange: NSRange) {
-        // Spell-checker callback — fires from AppKit, potentially several
-        // times per keystroke, and does full-document contains() scans below;
-        // accumulate so the cost shows up in the PERF frame.
         PerfTrace.accumulate("spellCb") { applySpellingPolicy(value, range: charRange) }
     }
 
@@ -24,25 +21,22 @@ extension NativeTextView {
         // releasing the delegate. Its fallback would reparse the old document
         // on the main thread while the new document is being opened.
         guard !editorWasDismantled else { return }
-        let coordinator = delegate as? NativeTextViewCoordinator
         if value != 0 {
-            if self.string.contains("`") {
-                let inCode = coordinator?.isInsideCode(range: charRange, in: self.string)
-                    ?? MarkdownDetection.isInsideCodeBlock(range: charRange, in: self.string, registry: self.configuration.extensionRegistry)
-                if inCode {
+            let text = string
+            if let coordinator = delegate as? NativeTextViewCoordinator {
+                // Use the same parsed ranges as editing. Scanning the whole
+                // document for delimiters here used to cost two passes per mark.
+                if coordinator.isInsideSpellcheckSuppressedToken(range: charRange, in: text) {
                     return
                 }
-            }
-            if self.string.contains("$") {
-                let inLatex = coordinator?.isInsideLatex(location: charRange.location, in: self.string)
-                    ?? MarkdownDetection.isInsideLatex(location: charRange.location, in: self.string, registry: self.configuration.extensionRegistry)
-                if inLatex {
+            } else {
+                let registry = configuration.extensionRegistry
+                if text.contains("`") && MarkdownDetection.isInsideCodeBlock(range: charRange, in: text, registry: registry) {
                     return
                 }
-            }
-            let inSpellcheckSuppressedToken = coordinator?.isInsideSpellcheckSuppressedToken(range: charRange, in: self.string) ?? false
-            if inSpellcheckSuppressedToken {
-                return
+                if text.contains("$") && MarkdownDetection.isInsideLatex(location: charRange.location, in: text, registry: registry) {
+                    return
+                }
             }
         }
         super.setSpellingState(value, range: charRange)

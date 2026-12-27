@@ -73,14 +73,6 @@ extension NativeTextViewCoordinator {
         return MarkdownDetection.isInsideCodeBlock(range: range, codeTokens: parsed.codeTokens)
     }
 
-    func isInsideLatex(location: Int, in text: String) -> Bool {
-        let parsed = parsedDocument(for: text)
-        if MarkdownDetection.isInsideLatex(location: location, latexTokens: parsed.latexTokens) {
-            return true
-        }
-        return MarkdownDetection.isInsideLatex(location: location, latexTokens: parsed.blockLatexTokens)
-    }
-
     func isInsideSpellcheckSuppressedToken(location: Int, in text: String) -> Bool {
         let parsed = parsedDocument(for: text)
         return parsed.tokens.contains { token in
@@ -93,6 +85,11 @@ extension NativeTextViewCoordinator {
 
     func isInsideSpellcheckSuppressedToken(range: NSRange, in text: String) -> Bool {
         let parsed = parsedDocument(for: text)
+        if MarkdownDetection.isInsideCodeBlock(range: range, codeTokens: parsed.codeTokens)
+            || MarkdownDetection.isInsideLatex(location: range.location, latexTokens: parsed.latexTokens)
+            || MarkdownDetection.isInsideLatex(location: range.location, latexTokens: parsed.blockLatexTokens) {
+            return true
+        }
         return parsed.tokens.contains { token in
             guard token.kind == .wikiLink || token.kind == .link || token.kind == .imageEmbed || token.kind == .table else {
                 return false

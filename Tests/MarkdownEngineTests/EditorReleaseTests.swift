@@ -81,6 +81,53 @@ struct EditorReleaseTests {
         #expect(view.string == "One \u{60}code\u{60} word")
     }
 
+    @Test("Spelling uses the parsed ranges for code, formulas, links and tables")
+    func spellingRanges() {
+        for body in ["`ztarget`", "```\nztarget\n```", "~~~\nztarget\n~~~",
+                     "$ztarget^2$", "\\(ztarget^2\\)", "$$\nztarget\n$$", "[ztarget](./reference.md)",
+                     "[[ztarget]]", "![[ztarget]]", "| One | Two |\n| --- | --- |\n| ztarget | b |"] {
+            let coordinator = makeCoordinator()
+            coordinator.cachedExtensionRegistry = ExtensionRegistry(
+                extensions: [ParenthesizedMathExtension()], referenceLinks: true)
+            let source = "Plain 🙂 before.\n\n" + body + "\n\nOutside."
+            let plain = (source as NSString).range(of: "Outside")
+            let inside = (source as NSString).range(of: "ztarget")
+            let parsed = coordinator.parsedDocument(for: source)
+            #expect(inside.location != NSNotFound)
+            #expect(coordinator.isInsideSpellcheckSuppressedToken(range: inside, in: source), "\(body)")
+            #expect(!coordinator.isInsideSpellcheckSuppressedToken(range: plain, in: source), "\(body)")
+            #expect(coordinator.cachedParsedDocument?.version == parsed.version)
+        }
+    }
+
+    @Test("Plain words inside literal dollar signs or escaping remain eligible")
+    func spellingInProse() {
+        for text in ["\\(ztarget^2\\)", "$ztarget$", "**ztarget**", "\\`ztarget\\`", "$5 is ztarget", "ztarget after 🙂"] {
+            let coordinator = makeCoordinator()
+            let range = (text as NSString).range(of: "ztarget")
+            #expect(!coordinator.isInsideSpellcheckSuppressedToken(range: range, in: text))
+        }
+    }
+
+    @Test("Spelling checks follow a same-length edit and never reparse an unchanged editor")
+    func spellingAfterReplacingMarkup() {
+        let coordinator = makeCoordinator()
+        let marked = "Word `ztarget` text"
+        let unmarked = "Word  ztarget  text"
+        let range = (marked as NSString).range(of: "ztarget")
+        #expect(coordinator.isInsideSpellcheckSuppressedToken(range: range, in: marked))
+        let version = coordinator.parsedDocumentVersion
+        for _ in 0..<32 {
+            #expect(coordinator.isInsideSpellcheckSuppressedToken(range: range, in: marked))
+        }
+        #expect(coordinator.parsedDocumentVersion == version)
+        coordinator.parseGeneration &+= 1
+        #expect(!coordinator.isInsideSpellcheckSuppressedToken(range: range, in: unmarked))
+        #expect(coordinator.parsedDocumentVersion != version)
+        coordinator.parseGeneration &+= 1
+        #expect(coordinator.isInsideSpellcheckSuppressedToken(range: range, in: marked))
+    }
+
     private func makeCoordinator() -> NativeTextViewCoordinator {
         NativeTextViewCoordinator(text: .constant(""), fontName: "SF Pro", fontSize: 16,
                                   isWikiLinkActive: .constant(false), onLinkClick: nil,
