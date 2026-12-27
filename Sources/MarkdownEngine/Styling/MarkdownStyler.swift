@@ -542,11 +542,20 @@ extension MarkdownStyler {
 
 extension MarkdownStyler {
 
+    // Do not copy or trim an entire long line just to reject prose.
+    // Keep all non-ASCII cases, including whitespace and Unicode digits.
+    static func mightStartLineMarker(in text: NSString, line: NSRange) -> Bool {
+        guard line.length > 0 else { return false }
+        let first = text.character(at: line.location)
+        return !(65...90).contains(first) && !(97...122).contains(first)
+    }
+
     /// Line range if `location` is on a thematic-break line (3+ `-`/`*`/`_`), else nil; drives HR restyle.
     static func hrLineRange(at location: Int, in text: String) -> NSRange? {
         let nsText = text as NSString
         let safeLoc = max(0, min(location, nsText.length))
         let lineRange = nsText.lineRange(for: NSRange(location: safeLoc, length: 0))
+        guard mightStartLineMarker(in: nsText, line: lineRange) else { return nil }
         let line = nsText.substring(with: lineRange)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard line.range(

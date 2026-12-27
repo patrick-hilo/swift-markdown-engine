@@ -490,6 +490,56 @@ extension NativeTextViewCoordinator {
         return ranges
     }
 
+    // Entering or leaving a single, unnested emphasis span changes only
+    // the markers. In very long lines a full style pass touches thousands
+    // of unrelated runs. A mismatch on either side keeps the full pass.
+    func refreshEmphasis(_ view: NSTextView, old: Set<Int>, text: NSString,
+                         paragraph: NSRange, parsed: ParsedDocument) -> Bool {
+        guard paragraph.length >= 16_384, !configuration.rawSourceMode, !stagedStylingActive,
+              old == previousActiveTokenIndices, !view.hasMarkedText(),
+              let coarse = Block.containing(paragraph.location, in: parsed.blocks),
+              parsed.blocks[coarse].kind == .paragraph, view.isEditable,
+              let storage = view.textStorage, storage.length == text.length else { return false }
+        let changed = old.symmetricDifference(activeTokenIndices)
+        guard changed.count == 1, let i = changed.first, parsed.tokens.indices.contains(i) else { return false }
+        let token = parsed.tokens[i]
+        guard token.kind == .bold || token.kind == .italic, token.markerRanges.count == 2,
+              NSIntersectionRange(paragraph, token.range) == token.range,
+              token.range.length < 1024, token.markerRanges[0].location == token.range.location,
+              token.markerRanges[1].upperBound == token.range.upperBound else { return false }
+        let width = token.kind == .bold ? 2 : 1
+        guard token.markerRanges.allSatisfy({ $0.length == width }),
+              token.markerRanges[0].upperBound < token.markerRanges[1].location else { return false }
+        for (index, other) in parsed.tokens.enumerated()
+        where index != i && NSIntersectionRange(other.range, token.range).length > 0 { return false }
+
+        let (font, style) = TextStylingService.makeBaseFontAndStyle(fontName: fontName, fontSize: fontSize,
+            layoutBridge: layoutBridge, configuration: configuration)
+        let base = TextStylingService.makeBaseTypingAttributes(font: font, paragraphStyle: style, theme: configuration.theme)
+        let size = configuration.markers.hiddenMarkerFontSize
+        let tiny = NSFont(name: font.fontName, size: size) ?? .systemFont(ofSize: size)
+        func marker(_ visible: Bool) -> [NSAttributedString.Key: Any] {
+            let changes = MarkdownASTStyler.emphasisMarker(visible: visible, small: tiny, theme: configuration.theme)
+            return base.merging(changes) { _, value in value }
+        }
+        let visible = activeTokenIndices.contains(i)
+        let expected = marker(!visible) as NSDictionary
+        for range in token.markerRanges {
+            for location in range.location..<range.upperBound {
+                if !expected.isEqual(to: storage.attributes(at: location, effectiveRange: nil)) { return false }
+            }
+        }
+        (view as? NativeTextView)?.lastStyledAppearanceName = view.effectiveAppearance.name
+        view.typingAttributes = base
+        let attributes = marker(visible)
+        storage.beginEditing()
+        for range in token.markerRanges { storage.setAttributes(attributes, range: range) }
+        storage.endEditing()
+        view.setNeedsDisplay(view.visibleRect)
+        (view as? NativeTextView)?.ensureVisibleLayout()
+        return true
+    }
+
     func tokenRestyleParagraphs(
         in text: NSString,
         tokens: [MarkdownToken],

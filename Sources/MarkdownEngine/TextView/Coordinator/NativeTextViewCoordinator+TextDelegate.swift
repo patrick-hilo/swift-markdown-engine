@@ -544,13 +544,15 @@ extension NativeTextViewCoordinator {
         let docText = tv.string
         let nsText = docText as NSString
         // A click on a link navigates before revealing its syntax. A
-        // programmatic selection (e.g. Find) inside a linked thumbnail
-        // still needs to reveal the otherwise invisible image source.
+        // nonempty selection (e.g. Find or Select Styled Scope) must
+        // reveal the same syntax as a selection made with the keyboard.
         if currentEventType != .keyDown,
            selRange.location < nsText.length,
            tv.textStorage?.attribute(.link, at: selRange.location, effectiveRange: nil) != nil,
            currentEventType == .leftMouseDown || currentEventType == .leftMouseUp ||
-            tv.textStorage?.attribute(.inlineImageSource, at: selRange.location, effectiveRange: nil) == nil {
+            currentEventType == .leftMouseDragged ||
+            (selRange.length == 0 &&
+             tv.textStorage?.attribute(.inlineImageSource, at: selRange.location, effectiveRange: nil) == nil) {
             isImageEmbedActive = false
             isWikiLinkActive = false
             onInlineSelectionChange?(nil)
@@ -688,6 +690,8 @@ extension NativeTextViewCoordinator {
             let clamped = NSIntersectionRange(range, NSRange(location: 0, length: nsText.length))
             guard clamped.length > 0 else { return false }
             let span = nsText.paragraphRange(for: clamped)
+            if span.length >= 1024, !MarkdownStyler.mightStartLineMarker(in: nsText, line: span),
+               nsText.lineRange(for: NSRange(location: span.location, length: 0)) == span { return false }
             for needle in ["- [", "* [", "+ ["]
             where nsText.range(of: needle, options: [], range: span).location != NSNotFound { return true }
             // Ordered markers are NOT in here: their painted number no longer
@@ -703,12 +707,15 @@ extension NativeTextViewCoordinator {
             && (paragraphsTouchRevealSyntax(previousSelectedRange) || paragraphsTouchRevealSyntax(selRange))
         // Mid-drag restyle is suppressed (revealing markers shifts the layout → drag hit-test lands short, dropping trailing chars) and replayed on release.
         let isDragSelecting = currentEventType == .leftMouseDragged || currentEventType == .periodic
+        let structuralChange = taskSyntaxChanged || hrLineChanged || bulletSyntaxChanged
+            || contentsChanged || selectionSpanChanged || needsRestyleAfterDrag
         if shouldSkipSelectionRestyle {
             needsRestyleAfterDrag = false // textDidChange restyles this edit cycle.
         } else if isDragSelecting {
             needsRestyleAfterDrag = true
-        } else if tokensChanged || taskSyntaxChanged || hrLineChanged || bulletSyntaxChanged
-                    || contentsChanged || selectionSpanChanged || needsRestyleAfterDrag {
+        } else if structuralChange || (tokensChanged && !refreshEmphasis(
+            tv, old: prevActive, text: nsText, paragraph: paragraphRange, parsed: parsed
+        )) {
             needsRestyleAfterDrag = false
             // Candidates are built ONLY when a restyle actually runs — this
             // used to happen unconditionally on every selection change,

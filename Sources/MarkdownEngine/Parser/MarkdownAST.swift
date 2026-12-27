@@ -332,6 +332,13 @@ enum DocumentAST {
         return .list(range: range, items: items)
     }
 
+    static func listContent(_ line: NSRange, _ text: NSString) -> NSRange? {
+        let item = listItem(line, text, scoped: false)
+        // Continuations in a list have no independent marker.
+        if item.ordered, item.number == nil { return nil }
+        return item.contentRange
+    }
+
     // The block parser has already identified a list. A menu command
     // needs just the marker, never the inline tree of its content.
     static func taskMarker(_ line: NSRange, _ text: NSString) -> MarkdownTaskMarker? {

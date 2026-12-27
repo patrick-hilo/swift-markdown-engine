@@ -657,7 +657,10 @@ enum MarkdownASTStyler {
         // links. Visit only those paragraphs. Keep the whole paragraph as
         // context for the detector, including excluded text around a real URL.
         var paragraphs: [NSRange] = []
-        for scan in ctx.scanRanges where containsAutoLinkMarker(ctx.ns, in: scan) {
+        // For long runs the case-insensitive NSString search costs more
+        // than the pattern itself. Every accepted URL still passes the
+        // exact same marker test on the detector's match below.
+        for scan in ctx.scanRanges where scan.length >= 1024 || containsAutoLinkMarker(ctx.ns, in: scan) {
             var next = scan.location
             markerPattern.enumerateMatches(in: ctx.text, range: scan) { match, _, _ in
                 guard let range = match?.range, range.location >= next,
@@ -1071,7 +1074,8 @@ enum MarkdownASTStyler {
                 let composed = adding(traits(for: kind), to: font)
                 attrs.append((content(of: markers), [.font: composed]))
                 if ctx.isActive(range) {
-                    for marker in markers { attrs.append((marker, [.foregroundColor: ctx.theme.mutedText])) }
+                    let emphasis = emphasisMarker(visible: true, small: ctx.inlineMarkerFont, theme: ctx.theme)
+                    for marker in markers { attrs.append((marker, emphasis)) }
                 }
                 styleInlines(children, font: composed, ctx: ctx, into: &attrs)
 
@@ -1243,10 +1247,14 @@ enum MarkdownASTStyler {
         }
     }
 
+    static func emphasisMarker(visible: Bool, small: NSFont, theme: MarkdownEditorTheme) -> [NSAttributedString.Key: Any] {
+        visible ? [.foregroundColor: theme.mutedText] : [.font: small, .kern: -small.pointSize]
+    }
+
     private static func shrink(_ markers: [NSRange], ctx: Ctx, into attrs: inout [StyledRange]) {
-        for marker in markers {
-            attrs.append((marker, [.font: ctx.inlineMarkerFont, .kern: -ctx.inlineMarkerFont.pointSize]))
-        }
+        guard !markers.isEmpty else { return }
+        let hidden = emphasisMarker(visible: false, small: ctx.inlineMarkerFont, theme: ctx.theme)
+        for marker in markers { attrs.append((marker, hidden)) }
     }
 
     // MARK: - Helpers

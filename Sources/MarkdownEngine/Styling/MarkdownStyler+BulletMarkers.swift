@@ -25,6 +25,7 @@ extension MarkdownStyler {
         let nsText = text as NSString
         let safeLoc = max(0, min(location, nsText.length))
         let lineRange = nsText.lineRange(for: NSRange(location: safeLoc, length: 0))
+        guard mightStartLineMarker(in: nsText, line: lineRange) else { return nil }
         let line = nsText.substring(with: lineRange)
         guard let match = bulletListRegex.firstMatch(
             in: line,
