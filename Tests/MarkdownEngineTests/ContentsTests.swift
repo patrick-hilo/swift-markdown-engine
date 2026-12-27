@@ -91,6 +91,25 @@ struct ContentsTests {
         #expect(!MarkdownHTMLRenderer.html(from: doc).contains("<nav"))
     }
 
+    @Test func printMarkersFollowContentsLabelsAndEscapeTheirURLs() {
+        var labels = [String]()
+        var destinations = MarkdownHTMLRenderer.Destinations()
+        destinations.headingMarker = { level, title in
+            labels.append("\(level) \(title)")
+            return "print://entry/\(labels.count)?a=\"&b=2"
+        }
+        let doc = "## [**Erste**](https://example.org) ##\n\n[TOC]\n\n```markdown\n# Beispiel\n```\n\n# Erste"
+        let html = MarkdownHTMLRenderer.html(from: doc, destinations: destinations, headingNavigation: true)
+        #expect(labels == ["2 Erste", "1 Erste"])
+        #expect(html.components(separatedBy: "print://entry/").count == 3)
+        #expect(html.contains(#"href="print://entry/1?a=&quot;&amp;b=2""#))
+        #expect(html.contains(#"></a><a href="https://example.org">"#))
+        #expect(html.contains(##"<a href="#erste-1">Erste</a>"##))
+        #expect(!MarkdownHTMLRenderer.html(from: doc, headingNavigation: true).contains("position:absolute"))
+        _ = MarkdownHTMLRenderer.html(from: doc, destinations: destinations)
+        #expect(labels.count == 2)
+    }
+
     @Test func layoutDrawsOnlyRowsInTheDirtyRect() {
         let labels = Array(repeating: ContentsSnapshot.Label(title: "**Heading**", level: 1), count: 1000)
         let layout = ContentsLayout(labels: labels, font: NSFont.systemFont(ofSize: 15), width: 400, color: .labelColor)

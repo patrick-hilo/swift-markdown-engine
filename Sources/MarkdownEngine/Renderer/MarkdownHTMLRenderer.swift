@@ -56,6 +56,10 @@ public enum MarkdownHTMLRenderer {
         let inlineImage: ((String) -> InlineImage?)?
         let figure: ((Figure) -> FigureImage?)?
 
+        /// Optional print marker. The caller supplies a trusted URL for each
+        /// visible heading and consumes the resulting link after pagination.
+        public var headingMarker: ((_ level: Int, _ title: String) -> String)?
+
         public init(link: @escaping (String) -> String? = { $0 },
                     image: @escaping (String) -> String? = { $0 },
                     inlineImage: ((String) -> String?)? = nil,
@@ -150,6 +154,7 @@ public enum MarkdownHTMLRenderer {
     /// let ordinary fragment links and the contents marker share destinations.
     private static func withNavigation(_ blocks: [BlockNode], ns: NSString, env: Env, grouping: Bool) -> String {
         var ids: [Int: String] = [:]
+        var markers: [Int: String] = [:]
         var identifiers = HeadingIdentifiers()
         var items: [String] = []
         for node in blocks {
@@ -158,6 +163,11 @@ public enum MarkdownHTMLRenderer {
             guard !title.isEmpty else { continue }
             let id = identifiers.insert(title)
             ids[range.location] = id
+            if let marker = env.destinations.headingMarker {
+                // Out of flow and empty. Do not wrap the title: it may itself contain a link.
+                let href = escape(marker(level, title))
+                markers[range.location] = "<a href=\"\(href)\" style=\"position:absolute;width:3px;height:3px\"></a>"
+            }
             let style = env.inlineStyles ? " style=\"margin-left: \(max(0, level - 1))em\"" : ""
             items.append("<div\(style)><a href=\"#\(id)\">\(escape(title))</a></div>")
         }
@@ -165,7 +175,8 @@ public enum MarkdownHTMLRenderer {
         return joined(blocks, ns: ns, grouping: grouping) { node in
             if case .heading(let level, let range, _, let children) = node, let id = ids[range.location] {
                 let tag = min(max(level, 1), 6)
-                return "<h\(tag) id=\"\(id)\">\(renderInlines(children, ns: ns, env: env))</h\(tag)>"
+                let mark = markers[range.location] ?? ""
+                return "<h\(tag) id=\"\(id)\">\(mark)\(renderInlines(children, ns: ns, env: env))</h\(tag)>"
             }
             if case .paragraph(let range, _) = node, !items.isEmpty,
                ns.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("[toc]") == .orderedSame {
