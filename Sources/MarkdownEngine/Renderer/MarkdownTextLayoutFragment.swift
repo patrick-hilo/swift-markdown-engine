@@ -603,6 +603,37 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
 
     // MARK: - LaTeX Images
 
+    // Hit testing and painting must agree even when the editor reserves
+    // extra paragraph space above a scaled image. This also covers inline
+    // graphics, whose origin is relative to the baseline.
+    private func imageRect(_ image: NSImage, in ts: NSTextStorage, range: NSRange, origin: CGPoint) -> CGRect? {
+        let start = range.location
+        let box = ts.attribute(.latexBounds, at: start, effectiveRange: nil) as? NSValue
+        let bounds = box?.rectValue ?? CGRect(origin: .zero, size: image.size)
+        if ts.attribute(.latexIsBlock, at: start, effectiveRange: nil) as? Bool == true {
+            let offset = ts.attribute(.latexBlockOffsetY, at: start, effectiveRange: nil) as? CGFloat
+            return blockImageDrawRect(attrRange: range, imageBounds: bounds, blockOffsetY: offset, point: origin)
+        }
+        guard let pos = drawPosition(forDocumentCharAt: start, point: origin) else { return nil }
+        return CGRect(x: pos.x, y: pos.baselineY + bounds.origin.y - bounds.height,
+                      width: bounds.width, height: bounds.height)
+    }
+
+    /// The caller checks whether the anchor belongs to a Markdown image.
+    /// Formulae also use this renderer.
+    func imageAnchor(at point: CGPoint, origin: CGPoint) -> Int? {
+        guard let storage = textStorage, let range = fragmentNSRange else { return nil }
+        var anchor: Int?
+        storage.enumerateAttribute(.latexImage, in: range) { value, span, stop in
+            guard let image = value as? NSImage,
+                  let rect = imageRect(image, in: storage, range: span, origin: origin),
+                  rect.contains(point) else { return }
+            anchor = span.location
+            stop.pointee = true
+        }
+        return anchor
+    }
+
     private func drawLatexImages(at point: CGPoint, in context: CGContext) {
         guard let ts = textStorage, let range = fragmentNSRange, range.length > 0 else { return }
 
@@ -614,23 +645,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
         ts.enumerateAttribute(.latexImage, in: range, options: []) { [weak self] value, attrRange, _ in
             guard let self, let image = value as? NSImage else { return }
 
-            let boundsVal = ts.attribute(.latexBounds, at: attrRange.location, effectiveRange: nil) as? NSValue
-            let imageBounds = boundsVal?.rectValue ?? CGRect(origin: .zero, size: image.size)
-            let isBlock = ts.attribute(.latexIsBlock, at: attrRange.location, effectiveRange: nil) as? Bool ?? false
-            let blockOffsetY = ts.attribute(.latexBlockOffsetY, at: attrRange.location, effectiveRange: nil) as? CGFloat
-
-            guard let pos = drawPosition(forDocumentCharAt: attrRange.location, point: point) else { return }
-
-            let drawRect: CGRect
-            if isBlock {
-                guard let rect = blockImageDrawRect(attrRange: attrRange, imageBounds: imageBounds, blockOffsetY: blockOffsetY, point: point) else { return }
-                drawRect = rect
-            } else {
-                let descent = imageBounds.origin.y
-                drawRect = CGRect(x: pos.x,
-                                  y: pos.baselineY + descent - imageBounds.height,
-                                  width: imageBounds.width, height: imageBounds.height)
-            }
+            guard let drawRect = imageRect(image, in: ts, range: attrRange, origin: point) else { return }
             image.draw(in: drawRect)
         }
 

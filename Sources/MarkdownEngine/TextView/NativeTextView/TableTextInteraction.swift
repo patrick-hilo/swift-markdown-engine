@@ -271,8 +271,18 @@ extension NativeTextView: MarkdownTableTextAccess {
             menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "")
             return menu
         }
-        if let cell = tableCell(at: convert(event.locationInWindow, from: nil)),
-           let menu = menuForTableCell(cell) { return menu }
+        let point = convert(event.locationInWindow, from: nil)
+        if let cell = tableCell(at: point), let menu = menuForTableCell(cell) { return menu }
+        // AppKit selects the word under the pointer before invoking the
+        // text delegate. Revealing the source can move the drawn image.
+        // Capture the original hit before asking for the standard menu.
+        if let add = onImageContextMenu, let window, event.window === window,
+           event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)),
+           let image = renderedMarkdownImage(at: point) {
+            let menu = super.menu(for: event) ?? NSMenu()
+            add(menu, self, image)
+            return menu
+        }
         return super.menu(for: event)
     }
 
