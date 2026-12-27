@@ -34,6 +34,9 @@ import Foundation
 public struct InlineSyntax: Sendable, Equatable {
     /// Restrict this span to footnote identifiers in unprotected prose.
     public var isFootnoteReference: Bool
+    /// Opt in to subscript/superscript boundaries. Unescaped spaces delimit
+    /// words and the caret in a footnote marker never delimits a superscript.
+    public var isSubOrSuperscript: Bool
     /// Opening delimiter, e.g. `"=="`.
     public var open: String
     /// Closing delimiter, e.g. `"=="`.
@@ -64,9 +67,11 @@ public struct InlineSyntax: Sendable, Equatable {
         requiresNonEmptyContent: Bool = true,
         rejectsOpenerRun: Bool = true,
         rejectsCloserRun: Bool = false,
-        isFootnoteReference: Bool = false
+        isFootnoteReference: Bool = false,
+        isSubOrSuperscript: Bool = false
     ) {
         self.isFootnoteReference = isFootnoteReference
+        self.isSubOrSuperscript = isSubOrSuperscript
         self.open = open
         self.close = close
         self.parsesContent = parsesContent
@@ -260,9 +265,11 @@ struct ExtensionRegistry {
             .map { ext in
                 var parts = [framed(ext.id)]
                 if let s = ext.inline {
-                    parts += ["i", framed(s.open), framed(s.close),
-                              "\(s.parsesContent)", "\(s.requiresNonEmptyContent)",
-                              "\(s.rejectsOpenerRun)", "\(s.rejectsCloserRun)", "\(s.isFootnoteReference)"]
+                    // This grammar is part of every block-cache key. Use one
+                    // fixed position per flag, including the default values.
+                    let flags = [s.parsesContent, s.requiresNonEmptyContent, s.rejectsOpenerRun,
+                                 s.rejectsCloserRun, s.isFootnoteReference, s.isSubOrSuperscript]
+                    parts += ["i", framed(s.open), framed(s.close), flags.map { $0 ? "1" : "0" }.joined()]
                 }
                 if ext is ParenthesizedMathExtension { parts.append("parenMath") }
                 if let b = ext.block {

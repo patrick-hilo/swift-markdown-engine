@@ -111,13 +111,13 @@ enum InlineParser {
         return false
     }
 
-    static func parse(_ text: String, registry: ExtensionRegistry = .empty) -> [InlineNode] {
+    static func parse(_ text: String, registry: ExtensionRegistry = .empty, escapedSpaces: Bool = false) -> [InlineNode] {
         let ns = text as NSString
         let len = ns.length
         guard len > 0 else { return [] }
 
         var claimed = scanCodeSpans(ns, len: len)
-        claimed += scanEscapes(ns, len: len, claimed: ClaimedIndex(claimed), math: registry.recognizesParenMath)
+        claimed += scanEscapes(ns, len: len, claimed: ClaimedIndex(claimed), math: registry.recognizesParenMath, escapedSpaces: escapedSpaces)
         claimed += scanLinkFamily(ns, len: len, claimed: ClaimedIndex(claimed), registry: registry)
         let emphasis = resolveEmphasis(ns, len: len, claimed: ClaimedIndex(claimed))
         return buildTree(region: NSRange(location: 0, length: len), spans: claimed + emphasis, ns: ns, registry: registry)
@@ -139,14 +139,14 @@ enum InlineParser {
         case imageEmbed(range: NSRange, target: NSRange, markers: [NSRange])
         case inlineLatex(range: NSRange, content: NSRange, markers: [NSRange])
         case escape(range: NSRange, character: NSRange, marker: NSRange)
-        case ext(id: String, range: NSRange, contentRange: NSRange, markers: [NSRange], parsesContent: Bool)
+        case ext(id: String, range: NSRange, contentRange: NSRange, markers: [NSRange], parsesContent: Bool, escapedSpaces: Bool = false)
 
         var fullRange: NSRange {
             switch self {
             case .code(let r, _), .emphasis(_, let r, _, _), .link(let r, _, _, _),
                  .image(let r, _, _, _), .wikiLink(let r, _, _, _), .imageEmbed(let r, _, _),
                  .inlineLatex(let r, _, _), .escape(let r, _, _),
-                 .ext(_, let r, _, _, _):
+                 .ext(_, let r, _, _, _, _):
                 return r
             }
         }
@@ -254,12 +254,13 @@ enum InlineParser {
 
     // MARK: - 2. Backslash escapes (claimed → escaped chars are inert everywhere)
 
-    private static func scanEscapes(_ ns: NSString, len: Int, claimed: ClaimedIndex, math: Bool) -> [Span] {
+    private static func scanEscapes(_ ns: NSString, len: Int, claimed: ClaimedIndex, math: Bool, escapedSpaces: Bool) -> [Span] {
         var claimed = claimed
         var spans: [Span] = []
         var i = 0
         while i < len - 1 {
-            if ns.character(at: i) == backslash, !claimed.contains(i), isAsciiPunctuationChar(ns.character(at: i + 1)) {
+            if ns.character(at: i) == backslash, !claimed.contains(i),
+               isAsciiPunctuationChar(ns.character(at: i + 1)) || (escapedSpaces && ns.character(at: i + 1) == 32) {
                 if math, ns.character(at: i + 1) == lparen,
                    let span = matchParenthesizedMath(ns, len, start: i), !claimed.overlaps(span.fullRange) {
                     spans.append(span)
@@ -378,12 +379,20 @@ enum InlineParser {
         guard matches(ns, len, at: i, chars: open) else { return nil }
         if entry.syntax.rejectsOpenerRun, i > 0, ns.character(at: i - 1) == open[0] { return nil }
 
+        // Footnote markers belong to the document even when the renderer
+        // does not use a footnote extension. A definition is never a script.
+        let script = entry.syntax.isSubOrSuperscript
+        if script, open[0] == 94, peek(ns, i - 1, len) == lbracket { return nil }
         let contentStart = i + open.count
         let closeFirst = close[0]
         var k = contentStart
         while k < len {
             let ch = ns.character(at: k)
             if ch == newline { return nil }
+            if script {
+                if ch == 9 || ch == 13 || (ch == 32 && !isEscaped(k, ns)) { return nil }
+                if ch == 94, ns.character(at: k - 1) == lbracket { return nil }
+            }
             if ch == closeFirst {
                 guard matches(ns, len, at: k, chars: close) else { return nil }
                 if entry.syntax.requiresNonEmptyContent, k == contentStart { return nil }
@@ -402,7 +411,7 @@ enum InlineParser {
                     range: NSRange(location: i, length: (k + close.count) - i),
                     contentRange: NSRange(location: contentStart, length: k - contentStart),
                     markers: [NSRange(location: i, length: open.count), NSRange(location: k, length: close.count)],
-                    parsesContent: entry.syntax.parsesContent
+                    parsesContent: entry.syntax.parsesContent, escapedSpaces: script
                 )
             }
             k += 1
@@ -883,10 +892,10 @@ enum InlineParser {
                 result.append(.inlineLatex(range: range, content: content, markers: markers))
             case .escape(let range, let character, let marker):
                 result.append(.escape(range: range, character: character, marker: marker))
-            case .ext(let id, let range, let contentRange, let markers, let parsesContent):
+            case .ext(let id, let range, let contentRange, let markers, let parsesContent, let escapedSpaces):
                 result.append(.ext(ExtensionInlineNode(
                     extensionID: id, range: range, contentRange: contentRange, markers: markers,
-                    children: parsesContent ? reparse(contentRange, ns: ns, registry: registry) : []
+                    children: parsesContent ? reparse(contentRange, ns: ns, registry: registry, escapedSpaces: escapedSpaces) : []
                 )))
             }
             // Every span but emphasis is opaque, so nothing should remain
@@ -902,8 +911,9 @@ enum InlineParser {
     }
 
     /// Recursively parse a sub-range's content, offset back to absolute coordinates.
-    private static func reparse(_ range: NSRange, ns: NSString, registry: ExtensionRegistry) -> [InlineNode] {
-        offsetNodes(parse(ns.substring(with: range), registry: registry.scoped(to: range)), by: range.location)
+    private static func reparse(_ range: NSRange, ns: NSString, registry: ExtensionRegistry, escapedSpaces: Bool = false) -> [InlineNode] {
+        offsetNodes(parse(ns.substring(with: range), registry: registry.scoped(to: range), escapedSpaces: escapedSpaces),
+                    by: range.location)
     }
 
     // MARK: - Helpers
