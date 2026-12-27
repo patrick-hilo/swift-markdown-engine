@@ -270,7 +270,8 @@ extension NativeTextViewCoordinator {
         tokens: [MarkdownToken]? = nil,
         classified: MarkdownStyler.ClassifiedStyleTokens? = nil,
         blocks: [Block]? = nil,
-        localEdit: Bool = false
+        localEdit: Bool = false,
+        tableInsertion: NSRange? = nil
     ) {
         // Raw mode: no restyling; typing keeps base attrs via the typing shim.
         guard !configuration.rawSourceMode else { return }
@@ -301,6 +302,7 @@ extension NativeTextViewCoordinator {
             classified: classified,
             precomputedBlocks: blocks,
             localEdit: localEdit,
+            tableInsertion: tableInsertion,
             configuration: configuration
         )
     }

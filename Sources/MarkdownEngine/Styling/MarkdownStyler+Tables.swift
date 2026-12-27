@@ -121,7 +121,7 @@ extension MarkdownStyler {
 
     /// Store the width with the result, so a resize replaces its entry
     /// instead of accumulating an extra dictionary of old source strings.
-    private final class CachedTableLayout {
+    final class CachedTableLayout {
         let width: CGFloat
         let layout: TableLayout
 
@@ -134,12 +134,64 @@ extension MarkdownStyler {
         }
     }
 
-    private static let tableLayoutCache: NSCache<NSData, CachedTableLayout> = {
-        let cache = NSCache<NSData, CachedTableLayout>()
-        cache.countLimit = 2048
-        cache.totalCostLimit = 16 * 1024 * 1024
-        return cache
-    }()
+    // NSCache may discard a newly inserted layout before its first edit.
+    // Evict older grids first, including their keys. Let macOS reclaim the
+    // entire cache under pressure. Reads do not move large keys around.
+    final class TableLayouts {
+        private let limit: Int
+        private let lock = NSLock()
+        private var values: [NSData: CachedTableLayout] = [:]
+        private var order: [NSData] = []
+        private var cost = 0
+        private let pressure = DispatchSource.makeMemoryPressureSource(
+            eventMask: [.warning, .critical], queue: .main)
+
+        init(limit: Int = 16 * 1024 * 1024) {
+            self.limit = limit
+            pressure.setEventHandler { [weak self] in self?.clear() }
+            pressure.activate()
+        }
+
+        deinit { pressure.cancel() }
+
+        func object(forKey key: NSData) -> CachedTableLayout? {
+            lock.lock()
+            defer { lock.unlock() }
+            return values[key]
+        }
+
+        func store(_ layout: CachedTableLayout, for key: NSData) {
+            let bytes = layout.bytes + key.length
+            guard bytes <= limit else { return }
+            lock.lock()
+            defer { lock.unlock() }
+            if let prior = values[key] {
+                if prior.width == layout.width { return }
+                order.removeAll { $0 == key }
+                cost -= prior.bytes + key.length
+            }
+            var drop = 0
+            while drop < order.count, cost + bytes > limit || order.count - drop >= 2048 {
+                let first = order[drop]
+                if let old = values.removeValue(forKey: first) { cost -= old.bytes + first.length }
+                drop += 1
+            }
+            if drop > 0 { order.removeFirst(drop) }
+            values[key] = layout
+            order.append(key)
+            cost += bytes
+        }
+
+        private func clear() {
+            lock.lock()
+            values.removeAll()
+            order.removeAll()
+            cost = 0
+            lock.unlock()
+        }
+    }
+
+    private static let tableLayoutCache = TableLayouts()
 
     /// True when a table's source can contain inline LaTeX, i.e. anything a
     /// `$…$` span could be parsed out of.
@@ -210,7 +262,7 @@ extension MarkdownStyler {
             reuseKey: retainMeasurements ? prefix as NSString : nil
         )
         let entry = CachedTableLayout(width: availableWidth, layout: layout)
-        tableLayoutCache.setObject(entry, forKey: key, cost: entry.bytes + key.length)
+        tableLayoutCache.store(entry, for: key)
         return (layout, true)
     }
 
@@ -229,6 +281,42 @@ extension MarkdownStyler {
             text.getCharacters(units.baseAddress!, range: range)
             return String(decoding: units, as: UTF16.self)
         }
+    }
+
+    // An appended blank row cannot change column widths or wrapping.
+    // Reuse the exact source and appearance at the same width, or if
+    // all columns fit at their natural widths in the new space.
+    private static func layoutFromAppendedRow(_ source: String, ctx: StylingContext, width: CGFloat) -> TableLayout? {
+        guard source.hasSuffix("  |") else { return nil }
+        let raw = source as NSString
+        var start = 0
+        raw.getLineStart(&start, end: nil, contentsEnd: nil, for: NSRange(location: raw.length - 1, length: 0))
+        guard start > 1, raw.character(at: start - 1) == 10, raw.character(at: start - 2) != 13 else { return nil }
+        let line = raw.substring(from: start)
+        guard line.hasPrefix("|"), line.utf8.allSatisfy({ $0 == 124 || $0 == 32 }) else { return nil }
+        let prefix = layoutKeyPrefix(ctx: ctx, mayHaveMath: mayContainInlineLatex(source))
+        let key = Data((prefix + "|" + source).utf8) as NSData
+        if let hit = tableLayoutCache.object(forKey: key), hit.width == width { return hit.layout }
+        let prior = Data((prefix + "|" + raw.substring(to: start - 1)).utf8) as NSData
+        guard let entry = tableLayoutCache.object(forKey: prior) else { return nil }
+        let old = entry.layout
+        guard entry.width == width || (old.usesNaturalWidths && old.size.width <= width),
+              line == "|" + String(repeating: "  |", count: old.columnCount) else { return nil }
+
+        let height = ceil(ctx.baseFont.ascender - ctx.baseFont.descender + ctx.baseFont.leading)
+        let added = height + 2 * TableLayout.cellVPadding + TableLayout.borderWidth
+        let empty = NSAttributedString(string: "")
+        let body = old.bodyCells + [Array(repeating: empty, count: old.columnCount)]
+        let size = NSSize(width: old.size.width, height: old.size.height + added)
+        let layout = TableLayout(columnWidths: old.columnWidths,
+                                 rowContentHeights: old.rowContentHeights + [height],
+                                 columnLeft: old.columnLeft, rowTop: old.rowTop + [size.height],
+                                 size: size, alignments: old.alignments, headerCells: old.headerCells,
+                                 bodyCells: body, usesNaturalWidths: old.usesNaturalWidths, mutedText: old.mutedText)
+        let bytes = entry.bytes + 2 * MemoryLayout<CGFloat>.size + old.columnCount * TableLayout.cellCost(empty)
+        let changed = CachedTableLayout(width: width, layout: layout, bytes: bytes)
+        tableLayoutCache.store(changed, for: key)
+        return layout
     }
 
     // A freshly inserted cell contributes no width. For single-line typing in
@@ -289,10 +377,8 @@ extension MarkdownStyler {
                                   size: NSSize(width: old.size.width + delta, height: old.size.height),
                                   alignments: old.alignments, headerCells: old.headerCells, bodyCells: body,
                                   usesNaturalWidths: true, mutedText: old.mutedText)
-        // Unchanged cells and offsets keep their original cost, including attachments.
-        let bytes = entry.bytes - TableLayout.cellCost(old.bodyCells[row - 1][column]) + TableLayout.cellCost(value)
-        let changed = CachedTableLayout(width: width, layout: updated, bytes: bytes)
-        tableLayoutCache.setObject(changed, forKey: changedKey, cost: bytes + changedKey.length)
+        // The text storage owns this temporary result. Caching every
+        // typed prefix can evict the source of the very next edit.
         return updated
     }
 
@@ -347,6 +433,10 @@ extension MarkdownStyler {
             let hash: Int
             if let field, field.cell.tableRange.location == token.range.location,
                let layout = layoutFromEmptyCell(field, source: source, ctx: ctx, width: containerWidth) {
+                content = .measured(layout)
+                hash = stableTableContentHash(for: source)
+            } else if ctx.configuration.editsTableCells, !ctx.outsideScope(token.range),
+                      let layout = layoutFromAppendedRow(source, ctx: ctx, width: containerWidth) {
                 content = .measured(layout)
                 hash = stableTableContentHash(for: source)
             } else {

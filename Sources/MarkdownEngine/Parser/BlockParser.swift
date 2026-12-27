@@ -211,7 +211,8 @@ enum BlockParser {
         }
         let firstIdx = lo
         if oldBlocks[firstIdx].kind == .table,
-           preservesBodyRow(oldBlocks[firstIdx].range, old: o, new: n, diff: diff) {
+           preservesBodyRow(oldBlocks[firstIdx].range, old: o, new: n, diff: diff) ||
+           appendsBlankRow(to: oldBlocks[firstIdx].range.upperBound, old: o, new: n, diff: diff) {
             var result = oldBlocks
             let original = oldBlocks[firstIdx].range
             result[firstIdx] = Block(kind: .table, range: NSRange(location: original.location, length: original.length + delta))
@@ -250,6 +251,14 @@ enum BlockParser {
         if let last = reparsed.last, NSMaxRange(last.range) >= winEndNew {
             switch last.kind {
             case .fencedCode, .blockLatex, .ext: return nil
+            case .table:
+                // Deleting a gap can join a previously separate pipe row to
+                // the table. The first line outside the window would be lost
+                // from the grid even though the block ranges still tile.
+                if winEndNew < newLen {
+                    let line = newNS.lineRange(for: NSRange(location: winEndNew, length: 0))
+                    if isTableRow(newNS.substring(with: line)) { return nil }
+                }
             case .paragraph:
                 // The edit may have dissolved the separator that used to end
                 // this paragraph (backspace-joining two paragraphs): if the
@@ -528,6 +537,19 @@ enum BlockParser {
         let title = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard cells.count > 1 || (hasOuterPipes(title) && hasOuterPipes(rule)) else { return false }
         return TableSourceRow(title).columnCount == cells.count
+    }
+
+    /// Tab inserts a complete empty row just before the optional final LF.
+    /// The new line has outer pipes, so it belongs to the same table.
+    static func appendsBlankRow(to upperBound: Int, old: [unichar], new: [unichar], diff: BufferDiff) -> Bool {
+        guard upperBound > 0, upperBound <= old.count, diff.delta >= 4,
+              diff.changeStart == diff.changeEndOld else { return false }
+        let start = upperBound - (old[upperBound - 1] == 10 ? 1 : 0)
+        let end = start + diff.delta
+        guard start > 0, old[start - 1] == 124, diff.changeStart == start,
+              end == diff.changeEndNew, end <= new.count, new[start] == 10,
+              new[start + 1] == 124, new[end - 1] == 124 else { return false }
+        return new[(start + 2)..<(end - 1)].allSatisfy { $0 == 32 || $0 == 124 }
     }
 
     /// A change strictly inside an outer-pipe data row cannot affect its

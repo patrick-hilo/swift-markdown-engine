@@ -209,6 +209,38 @@ struct ParseIncrementalEquivalenceTests {
         }
     }
 
+    @Test func appendingAndRemovingEmptyRowsMatchesTheEntireTable() {
+        let header = "## Start\n\n| A | B |\n|:---|---:|"
+        let registry = ExtensionRegistry(extensions: [
+            HighlightExtension(), ParenthesizedMathExtension(),
+            CellDelimiter(id: "angle", inline: InlineSyntax(open: "<u>", close: "</u>"))
+        ], referenceLinks: true)
+        for last in ["", "\n| [[First]] | [[Last]] |", "\n| **bold** | [[末尾]] |", "\n  | One | Two |",
+                     "\n| 未 | \\| |", "\n| <u>ok | End |", "\nName | Last", "\n| a | b |\r"] {
+            let start = header + last
+            for tail in ["", "\n", "\n\n# End\n\n[[Destination]].", "\n| Also | Here |\n\nText.", "\r\n\nText."] {
+                for addition in ["\n|  |  |", "\n|  |", "\n|||", "\n| |  |", "\n  |  |  |", "\r\n|  |  |",
+                                 "\n| | \u{2028} |", "\n\n| x |", "\n|[[Link]]| |", "\n| | |a", "| | |\n"] {
+                    for descriptor in [true, false] {
+                        let state = DocumentParseState()
+                        let original = start + tail, changed = start + addition + tail
+                        _ = state.tokens(for: original, edit: nil, registry: registry)
+                        for (source, size, delta) in [(changed, addition.utf16.count, addition.utf16.count),
+                                                     (original, 0, -addition.utf16.count)] {
+                            let edit = ParseEditDescriptor(
+                                editedRange: NSRange(location: start.utf16.count, length: size), delta: delta)
+                            let tokens = state.tokens(for: source, edit: descriptor ? edit : nil, registry: registry)
+                            let blocks = BlockParser.computeBlocks(source, registry: registry)
+                            let full = MarkdownTokenizer.fullTokens(blocks: blocks, ns: source as NSString, registry: registry)
+                            #expect(state.currentBlocks == blocks, "Blocks after \(addition.debugDescription) in \(source.debugDescription)")
+                            #expect(dump(tokens) == dump(full), "Tokens after \(addition.debugDescription) in \(source.debugDescription)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     @Test func tableTypingAtEveryBoundaryMatchesFreshParse() {
         let start = "Head\n\n| A | B |\n|---|---|\n| [[One]] | B |\n| Val | [[Two]] |\n\nTail"
         for source in [start, start.replacingOccurrences(of: "\n", with: "\r\n")] {

@@ -181,7 +181,7 @@ extension MarkdownTokenizer {
         }
         if first == last, blocks[first].kind == .table,
            let changed = changedTable(blocks[first].range, previous: prevTokens,
-                                      new: n, diff: diff, registry: registry) {
+                                      old: o, new: n, diff: diff, registry: registry) {
             return (changed, 1)
         }
         lo = first
@@ -221,18 +221,19 @@ extension MarkdownTokenizer {
     /// the only inline tokens are unchanged wiki-links and the text between
     /// them cannot introduce any markup, their UTF-16 offsets suffice.
     private static func changedTable(_ block: NSRange, previous: [MarkdownToken],
-                                     new: [unichar], diff: BufferDiff,
+                                     old: [unichar], new: [unichar], diff: BufferDiff,
                                      registry: ExtensionRegistry) -> [MarkdownToken]? {
         let start = block.location
         guard diff.changeStart > start,
               let index = previous.firstIndex(where: { $0.range.location >= start }),
-              previous[index].kind == .table, previous[index].range.location == start,
-              diff.changeEndOld < NSMaxRange(previous[index].range) else { return nil }
+              previous[index].kind == .table, previous[index].range.location == start else { return nil }
         var end = NSMaxRange(block)
         if end > start, new[end - 1] == 10 { end -= 1 }
         if end > start, new[end - 1] == 13 { end -= 1 }
         let oldEnd = NSMaxRange(previous[index].range)
-        guard end == oldEnd + diff.delta, diff.changeEndNew < end else { return nil }
+        guard end == oldEnd + diff.delta,
+              (diff.changeEndOld < oldEnd && diff.changeEndNew < end) ||
+              BlockParser.appendsBlankRow(to: oldEnd, old: old, new: new, diff: diff) else { return nil }
 
         var cursor = start
         var output = previous

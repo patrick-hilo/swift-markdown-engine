@@ -480,7 +480,9 @@ extension NativeTextViewCoordinator {
         PerfTrace.measure("restyle") {
             restyleTextView(tv, paragraphCandidates: effectiveParagraphCandidates, tokens: tokens,
                             classified: parsed.classified, blocks: parsed.blocks,
-                            localEdit: singleTrackedEdit && !wtActive && !needsFullRestyle)
+                            localEdit: singleTrackedEdit && !wtActive && !needsFullRestyle,
+                            tableInsertion: editedTableParagraphs.count == 1 && lengthDelta == editedRange.length
+                                && lengthDelta > 0 ? editedRange : nil)
         }
         PerfTrace.measure("codeSel") { updateCodeBlockSelection(textView: tv, parsed: parsed) }
         if wtActive {

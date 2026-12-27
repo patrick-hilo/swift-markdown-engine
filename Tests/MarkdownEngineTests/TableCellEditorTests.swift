@@ -312,6 +312,97 @@ struct TableCellEditorTests {
         }
     }
 
+    @Test func aGridResizeReplacesItsStoredCostAndEvictsOlderKeysFirst() throws {
+        let h = try Harness("| A | B |\n| --- | --- |\n| one | two |")
+        defer { h.close() }
+        let grid = try #require(h.view.renderedTable(at: h.tableStart)?.layout)
+        let cache = MarkdownStyler.TableLayouts(limit: 30)
+        let a = NSData(data: Data([1]))
+        let b = NSData(data: Data([2]))
+        let c = NSData(data: Data([3]))
+        let d = NSData(data: Data([4]))
+        func measured(_ width: CGFloat, _ bytes: Int) -> MarkdownStyler.CachedTableLayout {
+            MarkdownStyler.CachedTableLayout(width: width, layout: grid, bytes: bytes)
+        }
+        let first = measured(320, 9)
+        let resized = measured(480, 19)
+        // The budget includes the keys. A repeat at the same width must
+        // neither evict another table nor add a second charge.
+        cache.store(first, for: a)
+        cache.store(first, for: b)
+        cache.store(measured(320, 9), for: a)
+        cache.store(first, for: c)
+        #expect(cache.object(forKey: a) === first)
+        #expect(cache.object(forKey: b) === first)
+        #expect(cache.object(forKey: c) === first)
+        cache.store(resized, for: a)
+        #expect(cache.object(forKey: a) === resized)
+        #expect(cache.object(forKey: b) == nil)
+        #expect(cache.object(forKey: c) === first)
+        cache.store(first, for: d)
+        #expect(cache.object(forKey: a) === resized)
+        #expect(cache.object(forKey: c) == nil)
+        #expect(cache.object(forKey: d) === first)
+        cache.store(measured(600, 30), for: b)
+        #expect(cache.object(forKey: b) == nil)
+        #expect(cache.object(forKey: a) === resized)
+        #expect(cache.object(forKey: d) === first)
+        cache.store(first, for: a)
+        cache.store(first, for: b)
+        #expect(cache.object(forKey: a) === first)
+        #expect(cache.object(forKey: b) === first)
+        #expect(cache.object(forKey: d) === first)
+    }
+
+    @Test func storingManySmallGridsKeepsTheNewestAtTheEntryLimit() throws {
+        let h = try Harness("| A | B |\n| --- | --- |\n| one | two |")
+        defer { h.close() }
+        let grid = try #require(h.view.renderedTable(at: h.tableStart)?.layout)
+        let entry = MarkdownStyler.CachedTableLayout(width: 300, layout: grid, bytes: 10)
+        let cache = MarkdownStyler.TableLayouts()
+        func key(_ n: Int) -> NSData { NSData(data: Data(String(n).utf8)) }
+        for i in 0..<2048 { cache.store(entry, for: key(i)) }
+        #expect(cache.object(forKey: key(0)) === entry)
+        cache.store(entry, for: key(2048))
+        #expect(cache.object(forKey: key(0)) == nil)
+        #expect(cache.object(forKey: key(1)) === entry)
+        #expect(cache.object(forKey: key(2048)) === entry)
+    }
+
+    @Test func appendingBlankRowsMatchesRebuildingTheGridAndItsTail() throws {
+        for label in ["short", String(repeating: "long column ", count: 15)] {
+            for size in [0, 1, 63, 64, 320] {
+                let header = "Intro 📌\n\n| Title \(size) | \(label) | Value |\n| :--- | :---: | ---: |"
+                let values = (0..<size).map { "\n| row \($0) | Text<br>more | **é** |" }.joined()
+                let tail = size.isMultiple(of: 2) ? "\n\n# After\n\n[link](#after)" : ""
+                var original = header + values
+                let h = try Harness(original + tail)
+                defer { h.close() }
+                for addition in ["\n|  |  |  |", "\n|  |  |  |", "\n| a |  |  |", "\n|  |  |  |"] {
+                    let end = original.utf16.count
+                    h.view.insertText(addition, replacementRange: NSRange(location: end, length: 0))
+                    original += addition
+                    #expect(h.view.string == original + tail)
+                    try checkFreshTable(h)
+                    let layout = try #require(h.view.renderedTable(at: h.tableStart)?.layout)
+                    #expect(layout.rowTop.last == layout.size.height)
+                    #expect(layout.bodyCells.last?.first?.string == (addition.contains("a") ? "a" : ""))
+                    let control = try Harness(original + tail)
+                    defer { control.close() }
+                    let current = try #require(h.view.textStorage)
+                    let other = try #require(control.view.textStorage)
+                    let source = h.view.string as NSString
+                    let headerLine = source.paragraphRange(for: NSRange(location: h.tableStart, length: 0))
+                    let body = NSRange(location: headerLine.upperBound, length: source.length - headerLine.upperBound)
+                    #expect(current.attributedSubstring(from: body).isEqual(to: other.attributedSubstring(from: body)))
+                    let anchor = try #require(current.attribute(.scrollableBlockFullRange, at: h.tableStart, effectiveRange: nil) as? NSValue)
+                    let fresh = try #require(other.attribute(.scrollableBlockFullRange, at: h.tableStart, effectiveRange: nil) as? NSValue)
+                    #expect(anchor.rangeValue == fresh.rangeValue)
+                }
+            }
+        }
+    }
+
     @Test func fillingAnEmptyColumnMatchesAFreshMeasurement() throws {
         for tail in ["", "\n\nAfter."] {
             let text = "Intro 📌\n\n| A | B | C |\n|:---|:---:|---:|\n| `old` | **bold** | e\u{301} |\n| 左 |  | last |\n| end | other | ok |" + tail

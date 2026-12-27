@@ -59,6 +59,7 @@ struct TextStylingService {
         classified: MarkdownStyler.ClassifiedStyleTokens? = nil,
         precomputedBlocks: [Block]? = nil,
         localEdit: Bool = false,
+        tableInsertion: NSRange? = nil,
         configuration: MarkdownEditorConfiguration = .default
     ) {
         let paragraphs = normalize(paragraphCandidates)
@@ -114,7 +115,7 @@ struct TextStylingService {
             attributeTime += DispatchTime.now().uptimeNanoseconds - attrT0
         }
         if localEdit, configuration.editsTableCells,
-           let rows = editedCellRows(in: textView, paragraphs: paragraphs, styles: styledRanges) {
+           let rows = editedCellRows(in: textView, paragraphs: paragraphs, styles: styledRanges, insertion: tableInsertion) {
             for row in rows {
                 // A spelling change across the full grid would invalidate it too.
                 let disabled = spellingDisabledRanges.compactMap { range -> NSRange? in
@@ -154,21 +155,39 @@ struct TextStylingService {
     // visible anchor and the edited source row separately when the hidden
     // body still uses the same uniform attributes as the separator row.
     private static func editedCellRows(
-        in view: NSTextView, paragraphs: [NSRange], styles: [StyledRange]
+        in view: NSTextView, paragraphs: [NSRange], styles: [StyledRange], insertion: NSRange?
     ) -> [NSRange]? {
-        guard let field = (view as? NativeTextView)?.tableCellEditor, field.cell.row > 0,
-              let row = field.publishingRow, let storage = view.textStorage,
+        guard let native = view as? NativeTextView, let storage = view.textStorage,
               let anchor = styles.first(where: { $0.1[.tableLayout] != nil }),
               let grid = (anchor.1[.scrollableBlockFullRange] as? NSValue)?.rangeValue,
-              anchor.0.location == grid.location, grid.location == field.cell.tableRange.location,
+              anchor.0.location == grid.location,
               grid.upperBound <= storage.length, grid.length > 0, paragraphs.contains(grid),
               let prior = storage.attribute(.scrollableBlockFullRange, at: grid.location, effectiveRange: nil) as? NSValue,
-              prior.rangeValue == field.cell.tableRange,
               let old = storage.attribute(.tableLayout, at: grid.location, effectiveRange: nil) as? TableLayout,
               let next = anchor.1[.tableLayout] as? TableLayout,
-              old.rowCount > 64, old.rowCount == next.rowCount, old.columnCount == next.columnCount else { return nil }
+              old.rowCount > 64, old.columnCount == next.columnCount else { return nil }
 
         let text = storage.string as NSString
+        let row: NSRange
+        if let field = native.tableCellEditor {
+            guard field.cell.row > 0, let change = field.publishingRow, old.rowCount == next.rowCount,
+                  grid.location == field.cell.tableRange.location,
+                  prior.rangeValue == field.cell.tableRange else { return nil }
+            row = change
+        } else {
+            // Tab adds a single blank row at the end of the grid. The old
+            // last paragraph gains a line break and must also be restyled.
+            guard let insertion, old.rowCount + 1 == next.rowCount,
+                  prior.rangeValue.location == grid.location,
+                  prior.rangeValue.length + insertion.length == grid.length,
+                  insertion.location > grid.location, insertion.upperBound <= grid.upperBound,
+                  insertion.upperBound == grid.upperBound ||
+                    (insertion.upperBound + 1 == grid.upperBound && text.character(at: insertion.upperBound) == 10),
+                  text.substring(with: insertion) == "\n|" + String(repeating: "  |", count: old.columnCount)
+            else { return nil }
+            let start = text.paragraphRange(for: NSRange(location: insertion.location - 1, length: 0)).location
+            row = NSRange(location: start, length: grid.upperBound - start)
+        }
         let head = text.paragraphRange(for: NSRange(location: grid.location, length: 0))
         guard head.upperBound < row.location, row.upperBound <= grid.upperBound,
               storage.attribute(.collapsedGridLine, at: head.upperBound, effectiveRange: nil) as? Bool == true
