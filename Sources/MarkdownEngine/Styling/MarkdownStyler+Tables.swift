@@ -228,6 +228,63 @@ extension MarkdownStyler {
         }
     }
 
+    // A freshly inserted cell contributes no width. For single-line typing in
+    // that cell, reuse all other measurements at their natural widths. If the
+    // edit could start wrapping text, take the full measurement path instead.
+    private static func layoutFromEmptyCell(_ field: TableCellEditor, source: String,
+                                            ctx: StylingContext, width: CGFloat) -> TableLayout? {
+        guard field.publishing, field.cell.row > 0, field.source.text.isEmpty,
+              field.source.range.length == 0 else { return nil }
+        // The text view owns the paragraph ending. The parsed table token
+        // ends before it; cache entries use the exact bytes of that token.
+        var base = field.initialTable
+        if base.last?.isNewline == true, source.last?.isNewline != true { base.removeLast() }
+        let key = Data((layoutKeyPrefix(ctx: ctx, source: base) + "|" + base).utf8) as NSData
+        guard let entry = tableLayoutCache.object(forKey: key), entry.width == width else { return nil }
+        let old = entry.layout
+        let row = field.cell.row, column = field.cell.column
+        guard old.usesNaturalWidths, row < old.rowCount, column >= 0, column < old.columnCount,
+              old.bodyCells[row - 1][column].length == 0 else { return nil }
+        let original = base as NSString, next = source as NSString
+        let insertion = field.source.range.location
+        guard next.length > original.length, insertion >= 0, insertion <= original.length else { return nil }
+        let added = next.substring(with: NSRange(location: insertion, length: next.length - original.length))
+        guard added.rangeOfCharacter(from: .newlines) == nil,
+              original.replacingCharacters(in: field.source.range, with: added).utf8.elementsEqual(source.utf8)
+        else { return nil }
+        func cells(_ text: NSString) -> [String] {
+            var start = 0, end = 0
+            text.getLineStart(&start, end: nil, contentsEnd: &end, for: NSRange(location: insertion, length: 0))
+            return parseTableRow(text.substring(with: NSRange(location: start, length: end - start)))
+        }
+        let before = cells(original), after = cells(next)
+        guard before.count == old.columnCount, after.count == before.count, before[column].isEmpty,
+              before.indices.allSatisfy({ $0 == column || before[$0].utf8.elementsEqual(after[$0].utf8) })
+        else { return nil }
+        let value = formattedCellString(after[column], baseFont: ctx.baseFont, header: false,
+                                        theme: ctx.configuration.theme, codeBackgroundColor: ctx.codeBackgroundColor,
+                                        latex: ctx.services.latex, extensions: ctx.configuration.extensions)
+        guard !value.string.contains("\n") else { return nil }
+        let current = old.columnWidths[column]
+        let needed = max(current, ceil(value.size().width))
+        let delta = needed - current
+        guard old.size.width + delta <= width,
+              ceil(value.boundingRect(with: NSSize(width: needed, height: .greatestFiniteMagnitude),
+                                      options: [.usesLineFragmentOrigin]).height) <= old.rowContentHeights[row]
+        else { return nil }
+        var body = old.bodyCells, widths = old.columnWidths, left = old.columnLeft
+        body[row - 1][column] = value
+        widths[column] = needed
+        if delta > 0 {
+            for i in (column + 1)..<left.count { left[i] += delta }
+        }
+        return TableLayout(columnWidths: widths, rowContentHeights: old.rowContentHeights,
+                           columnLeft: left, rowTop: old.rowTop,
+                           size: NSSize(width: old.size.width + delta, height: old.size.height),
+                           alignments: old.alignments, headerCells: old.headerCells, bodyCells: body,
+                           usesNaturalWidths: true, mutedText: old.mutedText)
+    }
+
     static func styleTables(_ ctx: StylingContext) -> [StyledRange] {
         let tableIndexed = ctx.tableIndexed
         let scope = ctx.scoped(tableIndexed)
@@ -255,6 +312,14 @@ extension MarkdownStyler {
         var skippedCount = 0
         var wideCount = 0
         var metaNanos: UInt64 = 0
+        enum Content {
+            case measured(TableLayout)
+            case parsed(ParsedTable)
+        }
+        let containerWidth = effectiveTableWidth(for: ctx)
+        let field = ctx.configuration.editsTableCells
+            ? (ctx.layoutBridge?.firstTextContainer?.textView as? NativeTextView)?.tableCellEditor
+            : nil
         // Duplicates after the last visible table cannot change any ID
         // emitted by this pass. Earlier equal lengths still count.
         for (idx, token) in tableIndexed[..<scope.endIndex] {
@@ -267,14 +332,24 @@ extension MarkdownStyler {
             // Tokenizer already drops tables overlapping fenced code, so no re-check here.
             let metaT0 = DispatchTime.now().uptimeNanoseconds
             let source = tableSource(in: ctx.nsText, range: token.range)
-            let meta = tableMeta(for: source)
+            let content: Content
+            let hash: Int
+            if let field, field.cell.tableRange.location == token.range.location,
+               let layout = layoutFromEmptyCell(field, source: source, ctx: ctx, width: containerWidth) {
+                content = .measured(layout)
+                hash = stableTableContentHash(for: source)
+            } else {
+                let meta = tableMeta(for: source)
+                guard let parsed = meta.parsed else { continue }
+                content = .parsed(parsed)
+                hash = meta.hash
+            }
             metaNanos &+= DispatchTime.now().uptimeNanoseconds - metaT0
-            guard let parsed = meta.parsed else { continue }
 
             // Advance occurrence index even for active/out-of-scope tables so
             // inactive duplicates keep stable sourceIDs.
-            let occurrenceIndex = occurrenceByContentHash[meta.hash, default: 0]
-            occurrenceByContentHash[meta.hash] = occurrenceIndex + 1
+            let occurrenceIndex = occurrenceByContentHash[hash, default: 0]
+            occurrenceByContentHash[hash] = occurrenceIndex + 1
 
             guard !ctx.outsideScope(token.range) else { continue }
             attrs.append((token.range, [.spellingState: 0]))
@@ -301,14 +376,15 @@ extension MarkdownStyler {
             // in which case the fragment draws it clipped to the column and
             // shifted by the offset the text view keeps for it. No pixels on
             // either path.
-            let containerWidth = effectiveTableWidth(for: ctx)
-            let (layout, measured) = tableLayout(
-                for: source,
-                parsed: parsed,
-                ctx: ctx,
-                availableWidth: containerWidth
-            )
-            if measured { renderedCount += 1 }
+            let layout: TableLayout
+            switch content {
+            case .measured(let existing):
+                layout = existing
+            case .parsed(let parsed):
+                let ready = tableLayout(for: source, parsed: parsed, ctx: ctx, availableWidth: containerWidth)
+                layout = ready.layout
+                if ready.measured { renderedCount += 1 }
+            }
             let naturalSize = layout.size
             let isWide = naturalSize.width > containerWidth + 0.5
             let imageBounds = CGRect(x: 0, y: 0, width: naturalSize.width, height: naturalSize.height)

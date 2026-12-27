@@ -1,5 +1,27 @@
 import AppKit
 
+/// A single undo group can replace several cells and change text before
+/// the table. Follow actual storage edits only until that group finishes.
+/// The new lengths come from TextKit in UTF-16, including multi-unit text.
+final class RestoredTables: NSObject {
+    var starts = IndexSet()
+
+    init(storage: NSTextStorage) {
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(edited(_:)),
+                                               name: NSTextStorage.didProcessEditingNotification, object: storage)
+    }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    @objc private func edited(_ note: Notification) {
+        guard let storage = note.object as? NSTextStorage, storage.editedMask.contains(.editedCharacters),
+              storage.changeInLength != 0, storage.editedRange.location != NSNotFound else { return }
+        let previousEnd = NSMaxRange(storage.editedRange) - storage.changeInLength
+        starts.shift(startingAt: previousEnd, by: storage.changeInLength)
+    }
+}
+
 /// One transient editor; the document's text view remains the source and undo owner.
 final class TableCellEditor: NSTextView, NSTextViewDelegate {
     weak var owner: NativeTextView?
@@ -369,10 +391,15 @@ extension NativeTextView {
         return replaceTableCellSource(field, range: field.cell.tableRange, replacement: field.initialTable)
     }
 
-    private func registerTableOffsetUndo(restoring id: Int, opposite: Int, offset: CGFloat) {
+    private func registerCellRestoration(at anchor: Int, restoring id: Int?, opposite: Int?, offset: CGFloat) {
+        guard allowsUndo else { return }
         undoManager?.registerUndo(withTarget: self) { view in
-            view.tableHorizontalScrollOffsets[id] = offset
-            view.registerTableOffsetUndo(restoring: opposite, opposite: id, offset: offset)
+            if let storage = view.textStorage {
+                if view.tablesRestoredByUndo == nil { view.tablesRestoredByUndo = RestoredTables(storage: storage) }
+                view.tablesRestoredByUndo?.starts.insert(anchor)
+            }
+            if let id { view.tableHorizontalScrollOffsets[id] = offset }
+            view.registerCellRestoration(at: anchor, restoring: opposite, opposite: id, offset: offset)
         }
     }
 
@@ -400,9 +427,8 @@ extension NativeTextView {
             if let refreshed = renderedTable(at: newRange.location) { table = refreshed }
         }
         guard let cell = table.cell(row: field.cell.row, column: field.cell.column) else { return false }
-        if let oldID = field.cell.sourceID, let newID = cell.sourceID, oldID != newID {
-            registerTableOffsetUndo(restoring: oldID, opposite: newID, offset: oldOffset)
-        }
+        registerCellRestoration(at: cell.tableRange.location, restoring: field.cell.sourceID,
+                                opposite: cell.sourceID, offset: oldOffset)
         undoManager?.setActionName("Edit Table Cell")
         field.cell = cell
         field.lastTable = (storage.string as NSString).substring(with: cell.tableRange)

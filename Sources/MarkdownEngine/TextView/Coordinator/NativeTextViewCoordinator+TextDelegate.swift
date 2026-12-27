@@ -50,6 +50,23 @@ extension NativeTextViewCoordinator {
         // synchronously: even a same-length restoration can point to another
         // destination when a menu reads the parse before the next turn.
         parseGeneration &+= 1
+        // AppKit can restore several cell replacements with no textDidChange.
+        // Rebuild each restored grid once after the entire group, in both
+        // directions. Its anchor and drawn dimensions must agree immediately.
+        if let view = textView as? NativeTextView, let starts = view.tablesRestoredByUndo?.starts {
+            view.tablesRestoredByUndo = nil
+            if configuration.editsTableCells, !configuration.rawSourceMode, !view.hasMarkedText() {
+                let source = view.string
+                let text = source as NSString
+                let targets = parsedDocument(for: source).classified.table.compactMap { _, table in
+                    starts.contains(table.range.location) ? text.paragraphRange(for: table.range) : nil
+                }
+                if !targets.isEmpty { restyleParagraphs(targets, in: view) }
+                for range in targets {
+                    view.ensureLayout(forCharacterRange: NSRange(location: range.location, length: 1))
+                }
+            }
+        }
         let currentDocument = documentId
         DispatchQueue.main.async { [weak self] in
             guard let self, self.documentId == currentDocument, let view = self.textView,

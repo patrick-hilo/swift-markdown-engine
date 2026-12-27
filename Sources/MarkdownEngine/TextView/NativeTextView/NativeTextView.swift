@@ -115,6 +115,8 @@ final class NativeTextView: NSTextView {
     var findRanges: [NSRange] = []
     var findCurrent: NSRange?
     var tableCellEditor: TableCellEditor?
+    /// Coalesce the cell replacements of a single UndoManager group.
+    var tablesRestoredByUndo: RestoredTables?
     /// The accessibility tree of each visible table, keyed by the table's
     /// location, owned here because VoiceOver refers to elements by identity
     /// (see `NativeTextView+TableAccessibility`).

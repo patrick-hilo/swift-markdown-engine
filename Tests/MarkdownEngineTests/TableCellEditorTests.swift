@@ -237,6 +237,134 @@ struct TableCellEditorTests {
         #expect(h.window.firstResponder === field)
     }
 
+    /// Reopen without an active cell to compare text, attributes and hit areas
+    /// with the normal layout of exactly the same Markdown.
+    private func checkFreshTable(_ h: Harness) throws {
+        let control = try Harness(h.view.string)
+        defer { control.close() }
+        func read(_ host: Harness) throws -> TableLayout {
+            try #require(host.view.renderedTable(at: host.tableStart)?.layout)
+        }
+        let current = try read(h)
+        let full = try read(control)
+        #expect(current.size == full.size)
+        #expect(current.columnWidths == full.columnWidths)
+        #expect(current.columnLeft == full.columnLeft)
+        #expect(current.rowTop == full.rowTop)
+        #expect(current.rowContentHeights == full.rowContentHeights)
+        #expect(current.usesNaturalWidths == full.usesNaturalWidths)
+        #expect(current.alignments == full.alignments)
+        #expect(current.headerCells == full.headerCells)
+        #expect(current.bodyCells == full.bodyCells)
+    }
+
+    @Test func fillingAnEmptyColumnMatchesAFreshMeasurement() throws {
+        for tail in ["", "\n\nAfter."] {
+            let text = "Intro 📌\n\n| A | B | C |\n|:---|:---:|---:|\n| `old` | **bold** | e\u{301} |\n| 左 |  | last |\n| end | other | ok |" + tail
+            let h = try Harness(text)
+            defer { h.close() }
+            let field = try h.begin(row: 2, column: 1)
+            for value in ["a", "Longer than the previous maximum", "é", "e\u{301}", "🔑 | pipe", "`code | text`", "\\| + |", "~~marked~~",
+                          "x<br>y", String(repeating: "wide words ", count: 40), "small", ""] {
+                field.insertText(value, replacementRange: NSRange(location: 0, length: (field.string as NSString).length))
+                try checkFreshTable(h)
+                #expect(h.view.tableCellEditor === field)
+            }
+        }
+    }
+
+    @Test func editsToAnEmptyLastRowMatchTheSavedTextAlsoAfterUndo() throws {
+        let text = "Before.\n\n| Name | Type | Place |\n| --- | --- | --- |\n| May | Pear | Bern |\n|  |  |  |\n\nAfter."
+        let h = try Harness(text)
+        defer { h.close() }
+        let manager = try #require(h.view.undoManager)
+        manager.groupsByEvent = false
+        let field = try h.begin(row: 2, column: 0)
+        manager.beginUndoGrouping()
+        for word in ["June", " and July", " 📌"] {
+            field.insertText(word, replacementRange: field.selectedRange())
+            try checkFreshTable(h)
+        }
+        manager.endUndoGrouping()
+        let final = text.replacingOccurrences(of: "|  |  |  |", with: "| June and July 📌 |  |  |")
+        #expect(h.view.string == final)
+        field.undo(nil)
+        #expect(h.view.string == text)
+        try checkFreshTable(h)
+        manager.redo()
+        #expect(h.view.string == final)
+        try checkFreshTable(h)
+    }
+
+    @Test func groupedEditsToTwoTablesRestoreBothLayoutsAfterTheFirstTableMovesTheSecond() throws {
+        let start = "| A | B |\n|---|---|\n|  |  |\n\nMiddle.\n\n| C | D |\n|---|---|\n|  |  |\n\nEnd."
+        let h = try Harness(start)
+        defer { h.close() }
+        func second() throws -> RenderedTable {
+            let at = (h.view.string as NSString).range(of: "| C |").location
+            return try #require(h.view.renderedTable(at: at))
+        }
+        let manager = try #require(h.view.undoManager)
+        manager.groupsByEvent = false
+        manager.beginUndoGrouping()
+        let field = try h.begin()
+        field.insertText("First", replacementRange: field.selectedRange())
+        h.view.endTableCellEditing()
+        let next = try #require(second().cell(row: 1, column: 0))
+        #expect(h.view.beginTableCellEditing(at: CGPoint(x: next.rect.midX, y: next.rect.midY)))
+        let other = try #require(h.view.tableCellEditor)
+        other.insertText("Other table", replacementRange: other.selectedRange())
+        manager.endUndoGrouping()
+        #expect(try second().layout.bodyCells[0][0].string == "Other table")
+        let final = h.view.string
+        other.undo(nil)
+        #expect(h.view.string == start)
+        try checkFreshTable(h)
+        #expect(try second().layout.bodyCells[0][0].string.isEmpty)
+        manager.redo()
+        #expect(h.view.string == final)
+        try checkFreshTable(h)
+        #expect(try second().layout.bodyCells[0][0].string == "Other table")
+    }
+
+    @Test func aTextInsertionBeforeAGroupedCellEditCannotLeaveAnOldLayout() throws {
+        let start = "Intro.\n\n| A | B |\n|---|---|\n|  |  |\n\nEnd."
+        let h = try Harness(start)
+        defer { h.close() }
+        func table() throws -> RenderedTable {
+            let at = (h.view.string as NSString).range(of: "| A |").location
+            return try #require(h.view.renderedTable(at: at))
+        }
+        let manager = try #require(h.view.undoManager)
+        manager.groupsByEvent = false
+        manager.beginUndoGrouping()
+        h.view.insertText("📌 ", replacementRange: NSRange(location: 0, length: 0))
+        let cell = try #require(table().cell(row: 1, column: 0))
+        #expect(h.view.beginTableCellEditing(at: CGPoint(x: cell.rect.midX, y: cell.rect.midY)))
+        let field = try #require(h.view.tableCellEditor)
+        field.insertText("June", replacementRange: field.selectedRange())
+        manager.endUndoGrouping()
+        let final = h.view.string
+        #expect(try table().layout.bodyCells[0][0].string == "June")
+        field.undo(nil)
+        #expect(h.view.string == start)
+        #expect(try table().layout.bodyCells[0][0].string.isEmpty)
+        manager.redo()
+        #expect(h.view.string == final)
+        #expect(try table().layout.bodyCells[0][0].string == "June")
+    }
+
+    @Test func aReplacedMaximumCanStillShrinkWhenTypingInAFilledCell() throws {
+        let h = try Harness("| Left | Right |\n|---|---|\n| first | A rather long value |\n| other | x |\n\nEnd.")
+        defer { h.close() }
+        let old = try #require(h.view.renderedTable(at: h.tableStart)?.layout.size.width)
+        let field = try h.begin(column: 1)
+        field.insertText("a", replacementRange: field.selectedRange())
+        try checkFreshTable(h)
+        let next = try #require(h.view.renderedTable(at: h.tableStart)?.layout.size.width)
+        #expect(next < old)
+    }
+
     @Test func whitespaceDoesNotAccumulateBetweenKeystrokes() throws {
         let h = try Harness()
         defer { h.close() }
