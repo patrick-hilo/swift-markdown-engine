@@ -3,6 +3,7 @@
 //  MarkdownEngine
 //
 //  Created by Luca Chen on 16.03.26.
+//  Modified in this fork: pass the edit location when validating cached source.
 //
 //  Re-tokenization, paragraph-scoped restyling, and the inline-replacement
 //  pipeline. The TextDelegate extension decides WHEN and on WHICH ranges to
@@ -314,7 +315,8 @@ extension NativeTextViewCoordinator {
             if cachedParseGeneration == parseGeneration { return cachedParsedDocument }
             // Generation moved but the text may still be identical (e.g. an
             // attribute-only pass). Confirm the exact source before reuse.
-            if let cachedParsedText, Self.sameSource(cachedParsedText, text) {
+            if let cachedParsedText,
+               Self.sameSource(cachedParsedText, text, near: edit?.editedRange.location) {
                 cachedParseGeneration = parseGeneration
                 return cachedParsedDocument
             }

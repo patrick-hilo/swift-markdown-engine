@@ -3,6 +3,7 @@
 //  MarkdownEngine
 //
 //  Created by Luca Chen on 16.03.26.
+//  Modified in this fork: compare text around the edit before the remaining ranges.
 //
 //  The hot NSTextViewDelegate path: keystroke handling, selection-change
 //  reaction, link-click forwarding, and the typing-attributes shim that
@@ -130,15 +131,28 @@ extension NativeTextViewCoordinator {
     // Swift String equality normalizes canonically equivalent spellings.
     // The editor must preserve the exact file representation. Compare
     // UTF-16 literally, rejecting most keystrokes by length alone.
-    static func sameSource(_ lhs: String, _ rhs: String) -> Bool {
+    static func sameSource(_ lhs: String, _ rhs: String, near location: Int? = nil) -> Bool {
         let length = lhs.utf16.count
         guard length == rhs.utf16.count else { return false }
         let left = lhs as NSString, right = rhs as NSString
         if left === right { return true }
-        if length <= 4096 || (lhs.isContiguousUTF8 && rhs.isContiguousUTF8) {
+        let chunk = 4096
+        if length <= chunk || (lhs.isContiguousUTF8 && rhs.isContiguousUTF8) {
             return left.isEqual(to: rhs)
         }
-        return sameUnits(left, at: 0, right, at: 0, length: length)
+        // Use the edit location only to choose which chunk to compare first.
+        // Display offsets may differ from storage offsets, especially for wiki
+        // links. A match still requires both sides of that chunk to match.
+        let start: Int
+        if let location, (0..<length).contains(location) {
+            start = min(max(0, location - chunk / 2), length - chunk)
+        } else {
+            start = length - chunk
+        }
+        let end = start + chunk
+        return sameUnits(left, at: start, right, at: start, length: chunk)
+            && sameUnits(left, at: 0, right, at: 0, length: start)
+            && sameUnits(left, at: end, right, at: end, length: length - end)
     }
 
     /// Compare known in-bounds UTF-16 ranges, even if a chunk ends
@@ -299,7 +313,7 @@ extension NativeTextViewCoordinator {
                        "wiki incremental splice diverged from full rebuild")
             }
 #endif
-            if !Self.sameSource(storageState.storage, lastSyncedText) {
+            if !Self.sameSource(storageState.storage, lastSyncedText, near: editedRange.location) {
                 publishToBinding(storageState.storage)
             }
         }
